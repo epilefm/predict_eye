@@ -1,0 +1,3 @@
+-r requirements.txt
+# Só para gerar o executável e o instalador (ferramentas\gerar_instalador.py)
+pyinstaller==6.22.3

@@ -1,0 +1,173 @@
+Especificações do Equipamento
+Fabricante: WOONYOUNG (empresa sul-coreana especializada em componentes elétricos e eletrônicos, como relés de estado sólido - SSR, transformadores, etc.).
+
+Linha de Produto: WYES IoT SSR
+Função: Controlador Mestre (Master Controller).
+Capacidade de Expansão: Suporta no máximo 40 unidades escravas (MAX. SLAVE: 40 Unit).
+Alimentação Auxiliar: AC 100~240V (AUX. POWER AC 100~240V).
+Origem: Fabricado na Coreia do Sul (MADE IN KOREA).
+Status de Operação e Conexão (Exibido no Visor)
+O visor digital (OLED/LCD) apresenta as seguintes informações em tempo real:
+Endereço IP do Dispositivo: ZZ.XX.KKK.DDD (um IP de rede privada, comum em redes corporativas/industriais).
+Status de Conexão: Conectado a 39 escravos (Connect Slave <39>), indicando que de um limite de 40 possíveis, 39 estão ativos e se comunicando com este controlador mestre.
+Interfaces e Conexões Físicas
+Portas de Comunicação (RJ45):
+LAN: Porta Ethernet para conexão com a rede local (gerenciamento, transmissão de dados para sistemas supervisórios ou nuvem).
+SLAVE: Porta de comunicação para interconexão e controle em cascata dos módulos escravos (geralmente utilizando protocolos industriais baseados em Ethernet ou Modbus TCP).
+Botões de Navegação: Possui dois botões físicos no painel frontal:
+Botão [S] (provavelmente para seleção/configuração - Select ou Set).
+Botão com [Seta para Cima] (para navegação ou alteração de parâmetros).
+Bornes de Conexão Inferiores: Bornes de parafuso protegidos por uma capa acrílica transparente, onde estão conectados os cabos de alimentação auxiliar (fios azul e vermelho/marrom com terminais pré-isolados).
+
+//////////////////////////--------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+se eu tenho um modulo iot do fabricante woonyoung produto wyes IoT SSR que
+   serve como maaster controller, e que vou ter os slaves, porta de comunicação (rj45) que eu nao faço a menor ideia de que porta é
+   essa mas é a que mostra no device, enfi, tem outros dados, mas quero saber se é possivel fazer um aplicação em python desktop
+   que eu possa conectar o modulo iot master e slaves, e ter a capacidade no app de desligar e ligar cada equipamento onde vai ser
+   instalado cada modulo, pois hoje ja temos isso instalado e tudo conectado, inclusive rede e lan, mas o sistemq ue foi
+   desenvolvido é vagabundo e tem muitos erros, ruim de entender e usar, entao quero saber se podemos fazer um do zero,
+
+   para o sistema que foi desenvolvido, eles fizeram um para gathering e outro para o monitoramento e ecexução de desligar e ligar
+   os app, la tambem monitora o consumo dos equipamentos em tempo real pois cada modulo ele tambem verifica o consumo do
+   equipamento,
+   eu vi que eles usam um tal de ezTCP manager, nao sei se é necessario ou se é bom usar, mas é o que usam para fazer algum tipo de
+   config, e o banco que eles usam é o mssql, que eu nao estou encontrando no pc de la mas que sei que funciona pois se nao os
+   dados nao apareceriam no app,
+   entao de inicio, apenas para saber, é possivel fazer um app reaproveitando que ja temos um pc server que ja pinga cada um dos
+   modulos e reocnhece que eles estao on, e com isso, fazer reconhecer os dados de cada um, pois nao sei se precisa de mais alguma
+   coisa, o que eu sei é que o outro app usa separado um gathering para coletar os dados dos modulos, e um outro para usar o app,
+   mas o sistema que fizeram é ruim
+╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✓  Activate Skill "industrial-python-automation": Industrial hardware automation, protocol communication, and Windows execu… │
+│                                                                                                                              │
+│ Skill industrial-python-automation activated. Resources loaded from                                                          │
+│ C:\Users\f.miguel\.gemini\skills\industrial-python-automation:                                                               │
+│                                                                                                                              │
+│ Showing up to 200 items (files + folders).                                                                                   │
+│                                                                                                                              │
+│ C:\Users\f.miguel\.gemini\skills\industrial-python-automation\                                                               │
+│ └───SKILL.md                                                                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+✦ Sim, é 100% possível, totalmente viável e uma excelente decisão.
+
+  Equipamentos industriais da Woonyoung (fabricante sul-coreana muito presente em montadoras e fábricas de eletroeletrônicos) e
+  módulos ezTCP são extremamente comuns e fáceis de integrar via Python quando você entende a arquitetura por trás deles.
+  1. O que realmente são esses aparelhos que você tem aí?
+  Para desmistificar o que está instalado:
+
+   * O Woonyoung WYES IoT SSR (Solid State Relay):
+     * É um relé de estado sólido inteligente. Em vez de ser apenas um relé comum liga/desliga, ele possui microcontroladores de
+       medição de energia (True RMS) embutidos.
+     * Ele mede em tempo real: Corrente (A), Tensão (V), Potência Ativa (W), Fator de Potência, Consumo acumulado (kWh) e
+       temperatura.
+     * Master vs. Slaves: O Master possui a interface de rede (Ethernet RJ45) e se comunica internamente com os Slaves (geralmente
+       via barramento RS-485 ou comunicação proprietária de trilho). O Master centraliza todos os dados de consumo dos Slaves e
+       recebe os comandos de Ligar/Desligar para cada um deles.
+
+   * O que é o "ezTCP Manager"?
+     * O ezTCP (fabricado pela Sollae Systems) é uma placa de conversão Serial-para-Ethernet. Muitas fabricantes (como a Woonyoung)
+       embutem o módulo ezTCP dentro do Master para dar conectividade de rede a ele.
+     * O software ezTCP Manager serve apenas para configuração inicial de rede: definir o IP estático da placa (ex.: 192.168.1.50),
+       a máscara e a Porta TCP de escuta (ex.: 502, 4001, 1470, etc.).
+     * Conclusão: Você não precisa do ezTCP Manager rodando no dia a dia. Uma vez que o módulo já tem IP e responde a ping, o seu
+       app Python conecta direto no IP e na porta via socket/Modbus.
+
+   * O Banco MSSQL:
+     * No Python nós conectamos em qualquer SQL Server (MSSQL) com uma linha de código usando bibliotecas como pyodbc ou pymssql.
+  2. Por que o sistema antigo tem um "Gathering" e um "App"?
+
+  A razão de terem separado em dois programas é uma boa prática industrial, embora a implementação deles tenha ficado ruim:
+   1. Gathering (Serviço de Fundo): Fica rodando 24 horas por dia em segundo plano, coletando as correntes e o consumo elétrico dos
+      módulos e gravando no banco de dados. Se o operador fechar a tela do computador, a coleta não para.
+   2. App (Interface do Usuário): É a tela onde o operador/supervisor visualiza o status (On/Off), o consumo em tempo real e clica
+      para Ligar ou Desligar os equipamentos.
+  3. Como podemos fazer esse novo sistema em Python do zero?
+  Podemos criar uma solução moderna, robusta e muito superior:
+
+  A. Camada de Comunicação de Hardware (Driver Python)
+   * Criamos um módulo Python usando pymodbus ou sockets TCP diretos com:
+     * Watchdog de Reconexão: se o switch de rede piscar ou o módulo reiniciar, o Python reconecta sozinho em milissegundos sem
+       travar o sistema.
+     * Leitura dos Slaves: consulta cíclica e não-bloqueante dos registros de cada Slave (tensão, corrente, potência, status).
+     * Comando Seguro de Liga/Desliga: envio de pulso ou chaveamento de bobina (Coil) com confirmação de recebimento para garantir
+       que o equipamento realmente ligou ou desligou.
+
+  B. Interface Desktop Moderna (PySide6 / Qt)
+   * Uma tela de controle industrial limpa e intuitiva:
+     * Cards visuais para cada máquina/equipamento:
+       * Nome do equipamento e identificação do Slave;
+       * Botão Toggle moderno Ligar / Desligar com confirmação de segurança (para evitar desligamentos acidentais);
+       * Indicador de consumo atual (ex.: 12.4 A  ·  2.7 kW);
+       * Indicador de status de conexão (Verde = Online, Vermelho = Offline);
+     * Gráficos em tempo real: exibição de curva de consumo do turno/dia para detectar anomalias ou picos de energia;
+     * Logs de auditoria: registro de quem ligou/desligou cada máquina e em qual horário.
+
+ Se estamos falando de linhas de produção, os dados não podem ficar jogados nem misturados. O sistema precisa entender a hierarquia
+  da fábrica para que você consiga analisar o consumo por equipamento individual, por linha inteira e por turno.
+
+  1. A Hierarquia que o Sistema em Python deve ter
+  A modelagem ideal segue o padrão industrial de 3 níveis:
+    1 [ Fábrica ]
+    2    │
+    3    ├── [ Linha de Produção 1 ]
+    4    │      │
+    5    │      └── Master IP: 192.168.1.10 (Porta: 502)
+    6    │             ├── Slave 01: Prensa Hidráulica  (Status: ON  · 14.2 A)
+    7    │             ├── Slave 02: Forno de Cura      (Status: ON  · 28.5 A)
+    8    │             └── Slave 03: Esteira Principal  (Status: OFF ·  0.0 A)
+    9    │
+   10    └── [ Linha de Produção 2 ]
+   11           │
+   12           └── Master IP: 192.168.1.20 (Porta: 502)
+   13                  ├── Slave 01: Robô Solda         (Status: ON  ·  8.1 A)
+   14                  └── Slave 02: Injetora           (Status: ON  · 35.0 A)
+
+  ---
+
+  2. Como a rede e os IPs funcionam na prática
+  Na automação com o Woonyoung WYES IoT SSR, existem duas possibilidades na rede física:
+   1. Cenário mais comum (1 IP por Master):
+      * O Master tem o cabo RJ45 e recebe o IP da rede (ex.: 192.168.1.10).
+      * Os Slaves não têm cabo de rede individual — eles se conectam ao Master por um cabo serial/trilho interno.
+      * O Python envia os pacotes para o mesmo IP, mudando apenas o endereço do escravo (Slave ID / Unit ID 1, 2, 3...).
+   2. Cenário com múltiplos módulos de rede:
+      * Se cada módulo tiver um cabo RJ45 próprio ligado no switch, cada um terá o seu próprio IP.
+  O aplicativo em Python pode ser construído com um cadastro dinâmico: você cadastra o nome da Linha, o IP correspondente e os
+  Slaves daquela linha. Se amanhã adicionarem mais uma máquina ou uma Linha nova, você adiciona na própria tela do app sem precisar
+  mexer no código.
+
+
+  3. Como os dados devem ser salvos no Banco
+  Para que o banco não fique lento com o acúmulo de dados de várias linhas e dezenas de equipamentos, dividimos em 3 tabelas bem
+  estruturadas:
+
+   1. Tabela de Cadastro (equipamentos):
+      * Linha de produção (ex.: "Linha 01");
+      * Nome da máquina (ex.: "Forno de Secagem");
+      * Endereço técnico (IP do Master e ID do Slave);
+      * Limite de corrente seguro (para alarmes).
+
+   2. Tabela de Telemetria Contínua (historico_consumo):
+      * Salva a cada 5 segundos (ou a cada minuto):
+      * data_hora, id_equipamento, corrente_a, tensao_v, potencia_w, kwh_acumulado, status_ligado.
+      * Benefício: Você consegue calcular:
+        * O consumo elétrico exato de cada máquina;
+        * O consumo total somado de cada linha de produção;
+        * Identificar máquinas que ficaram ligadas consumindo energia sem produzir (desperdício).
+
+   3. Tabela de Auditoria de Ações (log_acionamentos):
+      * Registra toda vez que alguém clica para Ligar ou Desligar:
+      * data_hora, id_equipamento, acao (LIGOU / DESLIGOU), usuario, status (Sucesso/Falha).
+      * Segurança: Fica registrado quem desligou qual máquina e em qual horário.
+
+  4. Vantagens na Interface do Aplicativo
+  Com essa organização por Linha e por Slave, o aplicativo ganha recursos que o sistema antigo não tem:
+   * Abas ou Filtros por Linha: Você pode alternar entre [ Todas as Linhas ], [ Linha 01 ], [ Linha 02 ];
+   * Dashboard da Linha: Mostra o consumo total da linha em kW em tempo real;
+   * Ações em Lote (Turno):
+     * Botão "Desligar Linha Inteira" (para paradas de almoço ou fim de turno);
+     * O Python pode desligar os equipamentos em sequência com intervalo de 1 ou 2 segundos para evitar picos de desarme ou
+       transientes na rede elétrica;
+   * Alarmes Visuais: Se uma máquina ultrapassar a corrente esperada, o card dela na tela fica piscando em vermelho.

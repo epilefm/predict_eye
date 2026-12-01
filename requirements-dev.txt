@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8
+# Só para os testes: servidor Modbus de referência (implementação independente)
+pymodbus==3.16.1
