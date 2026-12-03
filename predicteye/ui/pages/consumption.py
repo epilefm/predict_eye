@@ -47,6 +47,11 @@ MAX_BUCKETS = {"minute": 60 * 24 * 3, "hour": 24 * 93, "day": 800, "week": 600, 
 GRAN_WORD = {"minute": "minuto", "hour": "hora", "day": "dia", "week": "semana", "month": "mês", "year": "ano"}
 
 
+
+# Atalhos de um clique (texto do botão, nome do período em period_presets)
+QUICK_PERIODS = [("Hoje", "Hoje"), ("Ontem", "Ontem"), ("7 dias", "Últimos 7 dias"), ("Este mês", "Este mês"),
+                 ("Este ano", "Este ano")]
+
 class NumItem(QTableWidgetItem):
     """Ordena pela grandeza numérica, não pelo texto formatado."""
 
@@ -132,8 +137,15 @@ class ConsumptionPage(QWidget):
         self.export_btn.setMenu(menu)
         bar.addWidget(self.export_btn)
         root.addLayout(bar)
+        row2 = QHBoxLayout()
+        row2.setSpacing(12)
+        self.quick = Segmented([(text, name) for text, name in QUICK_PERIODS], None)
+        self.quick.setToolTip("Atalhos de período (um clique). Os outros períodos ficam na lista ao lado.")
+        self.quick.changed.connect(lambda name: self.period.setCurrentText(name))
+        row2.addWidget(self.quick)
         self.scope_line = label("", "Help")
-        root.addWidget(self.scope_line)
+        row2.addWidget(self.scope_line, 1)
+        root.addLayout(row2)
 
         # -- abas -------------------------------------------------------------
         self.tabs = TabView()
@@ -288,6 +300,10 @@ class ConsumptionPage(QWidget):
     def _period_changed(self, *_args, schedule: bool = True) -> None:
         name = self.period.currentText()
         settings().setValue("consumption/period", name)
+        if name in dict((n, 1) for _, n in QUICK_PERIODS):
+            self.quick.set_value(name, emit=False)
+        else:
+            self.quick.clear()
         custom = name == "Personalizado"
         self.d_from.setVisible(custom)
         self.d_to.setVisible(custom)

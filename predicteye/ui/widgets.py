@@ -293,14 +293,27 @@ ALARM_TEXT = {"temp": "Temperatura alta", "current": "Corrente alta"}
 
 def visual_state(live: dict) -> str:
     state = live.get("state", "unknown")
-    return "alarm" if live.get("alarms") and state in ("on", "off", "online") else state
+    if live.get("alarms") and state in ("on", "off", "online"):
+        return "alarm"
+    if live.get("relay_mismatch") and state == "on":
+        return "mismatch"   # relé lido como desligado, mas consumindo: o mapa do relé não confere
+    return state
 
 
 def state_text(live: dict) -> str:
     v = visual_state(live)
     if v == "alarm":
         return " · ".join(ALARM_TEXT.get(a, a) for a in live.get("alarms", []))
+    if v == "mismatch":
+        return "Ligado · relé não confere"
+    if v == "on" and live.get("relay_on") and live.get("consuming") is False:
+        return "Ligado · sem consumo"
     return STATE_TEXT.get(v, v)
+
+
+def is_on(live: dict) -> bool:
+    """Ligado como mostrado na tela (relé + consumo). É o que decide o botão Ligar/Desligar."""
+    return live.get("state") == "on"
 
 
 def live_meta(live: dict) -> str:
@@ -359,6 +372,7 @@ class EquipmentTile(QFrame):
         lay.addWidget(self.action)
         self._next_action = "off"
         self._icon_kind = ""
+        self._accent = ""
 
     def set_data(self, name: str, slave_text: str, live: dict | None, controllable: bool, busy: bool,
                  selected: bool, commands_enabled: bool) -> None:
@@ -380,21 +394,21 @@ class EquipmentTile(QFrame):
         else:
             self.meta.setText(live_meta(live) or " ")
         self.setToolTip(live.get("error") or "")
-        relay = live.get("relay_on")
-        self._next_action = "off" if relay else "on"
+        on = is_on(live)
+        self._next_action = "off" if on else "on"
         can = controllable and commands_enabled and state in ("on", "off", "online") and not busy
         if busy:
             self.action.setText("Enviando…")
         elif not controllable:
             self.action.setText("Somente monitoramento")
         else:
-            self.action.setText("Desligar" if relay else "Ligar")
-        kind = "off" if relay else "on"
+            self.action.setText("Desligar" if on else "Ligar")
+        kind = "off" if on else "on"
         if controllable and kind != self._icon_kind:
             from .icons import icon
 
             self._icon_kind = kind
-            self.action.setIcon(icon("power", T.INK_2 if relay else T.SUCCESS_INK, 14))
+            self.action.setIcon(icon("power", T.INK_2 if on else T.SUCCESS_INK, 14))
         elif not controllable:
             self.action.setIcon(QIcon())
             self._icon_kind = ""
@@ -402,6 +416,23 @@ class EquipmentTile(QFrame):
         set_prop(self.action, "kind", kind)
         set_prop(self, "state", visual)
         set_prop(self, "selected", "true" if selected else "false")
+        if visual != self._accent:
+            self._accent = visual
+            self.update()
+
+    def paintEvent(self, e) -> None:
+        """Faixa colorida à esquerda: o estado se lê de longe (verde ligado, cinza desligado…)."""
+        super().paintEvent(e)
+        color = T.STATE_COLORS.get(self._accent)
+        if not color:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        p.setClipPath(path)
+        p.fillRect(QRectF(0, 0, 5, self.height()), QColor(color))
+        p.end()
 
     def _on_action(self) -> None:
         self.toggle.emit(self.eq_id, self._next_action)

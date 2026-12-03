@@ -131,6 +131,21 @@ Rode todos com `python -m pytest`.
 | Contador de pouca resolução (anda de 0,1 em 0,1 kWh) | **Defeito encontrado e corrigido:** cada degrau de 100 Wh era descartado como "salto impossível", e o consumo ficava quase zerado (40 Wh em vez de 2.400 Wh em 2 horas). Agora o limite considera o consumo acumulado desde o último degrau. | `test_energy::test_low_resolution_counter_is_not_called_stuck_and_never_double_counts` |
 | Perfil salvo antes da 1.3.0 | Abre normalmente, com "potência calculada" desligada. Salvar o perfil na tela não apaga mais as observações. | `test_discovery::test_old_profile_json_still_loads` |
 
+## Ligado/desligado e telas (1.4.0)
+
+| Situação | Comportamento | Teste |
+|---|---|---|
+| Equipamento ligado aparecendo como "Desligado" (visto na linha 13) | **Causa:** o estado vinha só da leitura do relé, e o endereço do "estado do relé" no perfil (mapa inicial, não confirmado) não confere com o módulo. Agora, se o relé diz desligado mas há consumo, o equipamento aparece como "Ligado · relé não confere", com um aviso em Eventos que aponta o "Descobrir mapa". | `test_onoff_state::test_wrong_relay_address_still_shows_on_and_commands_work`, `test_mismatch_shows_on_warns_once_and_clears` |
+| Botão "Desligar" bloqueado no painel de detalhes quando a leitura do relé dizia desligado | **Defeito corrigido:** o equipamento ligado não podia ser desligado pelo painel. Os botões (cartão, lista e painel) agora seguem o estado mostrado. | idem (`is_on`) |
+| Comando funcionou, mas a leitura do relé (endereço errado) não confirma | Confirmado pelo consumo: "Ligado — confirmado pelo consumo (2.000 W)…", com a dica de conferir o mapa. | `test_wrong_relay_address_still_shows_on_and_commands_work` |
+| Comando que realmente não funcionou | Continua sendo falha. Um sucesso só é dado com confirmação do relé ou do consumo. | `test_command_that_really_fails_is_still_reported_as_failure` |
+| Uma medida errada no mapa faria um equipamento desligado parecer ligado | Com corrente e potência disponíveis, as duas precisam indicar consumo. Uma só, lendo um número qualquer, não muda o estado. | `test_effective_state` |
+| Relé ligado com a máquina parada | "Ligado · sem consumo": não é confundido com desligado. | `test_effective_state`, `test_mismatch_shows_on…` |
+| Achar rápido o que precisa de atenção | O indicador "Atenção" soma sem comunicação, alarmes, erros de leitura e "relé não confere". Um clique filtra só esses equipamentos. O filtro de situação virou botões com contagem (um clique, sem abrir lista). | `test_design::test_monitor_line_filter_status_filter_and_list_view` |
+| Saber se o desligamento automático vai acontecer | O indicador "Próxima ação automática" mostra o próximo ligar/desligar programado (ou "Pausados" / "Nenhum agendamento"). Um clique abre os agendamentos. | `test_design::test_monitor_next_automatic_action_card` |
+| Banco fora do ar | O indicador "Consumo hoje" mostra "Banco indisponível agora". O resto da tela continua ao vivo. | `MonitorPage._refresh_slow_kpis` |
+| Consumo: escolher período com menos cliques | Atalhos de um clique (Hoje, Ontem, 7 dias, Este mês, Este ano), sincronizados com a lista completa. | `test_design::test_consumption_quick_periods_sync_with_list` |
+
 ## O que NÃO foi possível testar aqui
 
 - **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido. A descoberta

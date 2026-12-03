@@ -180,9 +180,23 @@ def test_monitor_line_filter_status_filter_and_list_view(app, world):
     page.search.setText("")
     # Situação: o slave 9 não existe → fica sem comunicação depois de 2 falhas
     assert pump(app, lambda: ctx.eq_live(world["eqs"][3]).get("state") == "offline", 15)
-    page.status.setCurrentIndex(page.status.findData("problem"))
+    # contagens no seletor de situação (um clique, sem abrir lista)
+    assert pump(app, lambda: page.status.buttons["problem"].text() == "Com problema  1", 5)
+    assert page.status.buttons["all"].text() == "Todos  4"
+    page.status.buttons["problem"].click()
     assert [e.id for e in page._filtered()] == [world["eqs"][3]]
-    page.status.setCurrentIndex(page.status.findData("all"))
+    page.status.buttons["all"].click()
+    # indicadores do topo
+    k = page.kpis
+    assert pump(app, lambda: k.onoff.value.text() == "3" and k.onoff.unit.text() == "de 4", 5)
+    assert k.attention.value.text() == "1" and "sem comunicação" in k.attention.sub.text()
+    assert k.power.unit.text() in ("W", "kW") and k.power.value.text() != "—"
+    assert pump(app, lambda: k.today.unit.text() == "kWh", 10)
+    assert k.next.value.text() == "—"                      # nenhum agendamento ainda
+    # clicar em "Atenção" filtra os problemas
+    k.attention.clicked.emit()
+    assert page.status.value() == "problem" and [e.id for e in page._filtered()] == [world["eqs"][3]]
+    page.status.buttons["all"].click()
     # Lista: uma linha por equipamento, com IP e valores ao vivo
     page.view.set_value("list")
     assert page.stack.currentIndex() == 1
@@ -285,3 +299,39 @@ def test_summary_peak_and_hottest_name_equipment_and_time(history):
     eq, when, t = sm.temp
     assert (eq, t) in ((1, 71.0), (2, 72.0)) and when == now.replace(minute=0) - timedelta(hours=5)
     assert rep.summary(a, b, [], "hour", now=now).peak is None
+
+
+def test_monitor_next_automatic_action_card(app, world):
+    """O objetivo é desligar nos intervalos: o próximo desligamento programado fica à vista."""
+    from datetime import datetime, timedelta
+
+    from predicteye.model import Rule, Schedule, Target
+    from predicteye.ui.context import AppContext
+    from predicteye.ui.pages.monitor import MonitorPage
+
+    when = (datetime.now() + timedelta(minutes=30)).replace(second=0, microsecond=0)
+    world["repo"].save_schedule(Schedule(name="Almoço Linha A", rules=[Rule(action="off", kind="daily",
+                                                                           at_time=when.time())],
+                                         targets=[Target(type="line", id=world["l1"])]))
+    ctx = AppContext(world["cfg"], world["db"], world["engine"])
+    page = MonitorPage(ctx)
+    ctx.start()
+    assert pump(app, lambda: len(page.tiles) == 4)
+    page._refresh_slow_kpis(force=True)
+    assert pump(app, lambda: page.kpis.next.value.text() == when.strftime("%H:%M"), 10)
+    assert "Desligar" in page.kpis.next.sub.text() and "Almoço" in page.kpis.next.sub.text()
+    ctx.snap_timer.stop()
+
+
+def test_consumption_quick_periods_sync_with_list(app, world):
+    from predicteye.ui.context import AppContext
+    from predicteye.ui.pages.consumption import ConsumptionPage
+
+    ctx = AppContext(world["cfg"], world["db"], world["engine"])
+    page = ConsumptionPage(ctx)
+    page.quick.buttons["Últimos 7 dias"].click()
+    assert page.period.currentText() == "Últimos 7 dias"
+    page.period.setCurrentText("Mês passado")              # período fora dos atalhos: nenhum marcado
+    assert page.quick.value() is None
+    page.period.setCurrentText("Hoje")
+    assert page.quick.value() == "Hoje"

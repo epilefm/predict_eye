@@ -92,6 +92,20 @@ class Segmented(QFrame):
             if emit:
                 self.changed.emit(v)
 
+    def set_text(self, v, text: str) -> None:
+        """Troca o texto de uma opção (ex.: contagem ao vivo "Ligados 18")."""
+        b = self.buttons.get(v)
+        if b is not None and b.text() != text:
+            b.setText(text)
+
+    def clear(self) -> None:
+        """Nenhuma opção marcada (quando o valor atual veio de outro controle)."""
+        self.group.setExclusive(False)
+        for b in self.buttons.values():
+            b.setChecked(False)
+        self.group.setExclusive(True)
+        self._value = None
+
 
 class TabView(QWidget):
     """Abas no estilo shadcn (controle segmentado + páginas). Subconjunto da API do QTabWidget."""
@@ -304,6 +318,57 @@ class StatCard(QFrame):
         self.sub.setText(sub)
         set_prop(self.sub, "tone", tone)
         self.sub2.setText(sub2 or " ")  # sempre ocupa a linha: os cartões ficam da mesma altura
+
+
+class MiniStat(QFrame):
+    """Indicador compacto (faixa do topo do Monitoramento). Clicável quando leva a algum lugar."""
+
+    clicked = Signal()
+
+    def __init__(self, title: str, icon_name: str | None = None, clickable: bool = False, tip: str = ""):
+        super().__init__()
+        self.setObjectName("CardLink" if clickable else "Card")
+        self._clickable = clickable
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tip)
+        self.setMinimumWidth(150)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        top.addWidget(label(title, "KpiTitle"), 1)
+        self.icon = QLabel()
+        if icon_name:
+            self.icon.setPixmap(pixmap(icon_name, T.INK_4, 15))
+        top.addWidget(self.icon)
+        lay.addLayout(top)
+        val = QHBoxLayout()
+        val.setSpacing(5)
+        self.value = label("—", "KpiValueSm")
+        self.unit = label("", "KpiUnit")
+        val.addWidget(self.value)
+        val.addWidget(self.unit, 0, Qt.AlignmentFlag.AlignBottom)
+        val.addStretch(1)
+        lay.addLayout(val)
+        self.sub = label(" ", "KpiSub")
+        self.sub.setMinimumWidth(10)
+        lay.addWidget(self.sub)
+
+    def set(self, value: str, unit: str = "", sub: str = "", tone: str = "") -> None:
+        self.value.setText(value)
+        self.unit.setText(unit)
+        fm = self.sub.fontMetrics()
+        self.sub.setText(fm.elidedText(sub or " ", Qt.TextElideMode.ElideRight, max(60, self.width() - 32)))
+        self.sub.setToolTip(sub if fm.horizontalAdvance(sub) > self.width() - 32 else "")
+        set_prop(self.sub, "tone", tone)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self._clickable and e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
 
 
 class CompactDoubleSpinBox(QDoubleSpinBox):

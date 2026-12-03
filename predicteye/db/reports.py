@@ -251,6 +251,10 @@ class Reports:
         out.sort(key=lambda x: x.energy_kwh, reverse=True)
         return out
 
+    def total_kwh(self, start: datetime, end: datetime, ids: list[int] | None = None) -> float:
+        """Consumo (kWh) no intervalo, pelos totais por hora (base dos relatórios)."""
+        return self._total(start, end, ids, "hour")
+
     def _total(self, start: datetime, end: datetime, ids: list[int] | None, granularity: str) -> float:
         if ids is not None and not ids:
             return 0.0

@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -23,9 +23,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...engine.schedule import next_runs
 from ...engine.state import MASTER_STATE_LABELS
+from ...model import WEEKDAYS
 from .. import theme as T
-from ..components import MultiSelect, Segmented, settings
+from ..components import MiniStat, MultiSelect, Segmented, settings
 from ..context import AppContext
 from ..icons import dot_icon, icon
 from ..tasks import run_bg
@@ -38,6 +40,7 @@ from ..widgets import (
     button,
     confirm,
     energy_text,
+    is_on,
     label,
     num,
     power_parts,
@@ -48,11 +51,10 @@ from ..widgets import (
 )
 
 STATUS_FILTERS = [
-    ("Todas as situações", "all"),
+    ("Todos", "all"),
     ("Ligados", "on"),
     ("Desligados", "off"),
     ("Com problema", "problem"),
-    ("Sem comunicação", "offline"),
 ]
 
 
@@ -67,8 +69,41 @@ def matches_status(live: dict, status: str) -> bool:
     if status == "offline":
         return v == "offline"
     if status == "problem":
-        return v in ("offline", "alarm", "error")
+        return v in ("offline", "alarm", "error", "mismatch")
     return True
+
+
+def _day_text(when: datetime, now: datetime) -> str:
+    if when.date() == now.date():
+        return "hoje"
+    if when.date() == (now + timedelta(days=1)).date():
+        return "amanhã"
+    return f"{WEEKDAYS[when.weekday()].lower()} {when:%d/%m}"
+
+
+class MonitorKpis(QWidget):
+    """Faixa de indicadores do topo: o que importa ver de longe."""
+
+    problems = Signal()
+    schedules = Signal()
+
+    def __init__(self):
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        self.power = MiniStat("Potência agora", "zap", tip="Soma da potência dos equipamentos das linhas filtradas.")
+        self.today = MiniStat("Consumo hoje", "banknote",
+                              tip="Desde 00:00, pelos totais gravados no banco (atualiza a cada minuto).")
+        self.onoff = MiniStat("Ligados", "power")
+        self.attention = MiniStat("Atenção", "alert", clickable=True,
+                                  tip="Sem comunicação, alarmes e leituras que não conferem. Clique para filtrar.")
+        self.next = MiniStat("Próxima ação automática", "clock", clickable=True,
+                             tip="O próximo ligar/desligar programado. Clique para abrir os agendamentos.")
+        for w in (self.power, self.today, self.onoff, self.attention, self.next):
+            lay.addWidget(w, 1)
+        self.attention.clicked.connect(self.problems.emit)
+        self.next.clicked.connect(self.schedules.emit)
 
 
 class MasterChip(QFrame):
@@ -304,17 +339,17 @@ class EquipmentTable(QTableWidget):
             upd.setForeground(T.qcolor(T.INK_3))
             b = self.buttons.get(eq_id)
             if b is not None:
-                relay = live.get("relay_on")
+                on = is_on(live)
                 busy = ctx.is_busy(eq_id)
-                b.setProperty("next", "off" if relay else "on")
+                b.setProperty("next", "off" if on else "on")
                 if not e.controllable:
                     b.setText("Só monitora")
                 elif busy:
                     b.setText("Enviando…")
                 else:
-                    b.setText("Desligar" if relay else "Ligar")
+                    b.setText("Desligar" if on else "Ligar")
                 b.setEnabled(e.controllable and can_cmd and live.get("state") in ("on", "off", "online") and not busy)
-                set_prop(b, "kind", "off" if relay else "on")
+                set_prop(b, "kind", "off" if on else "on")
         self.setSortingEnabled(True)
         if selected is not None:
             for r in range(self.rowCount()):
@@ -483,13 +518,15 @@ class DetailPanel(QFrame):
         if st.get("alarms"):
             names = {"temp": "Temperatura acima do limite", "current": "Corrente acima do limite"}
             err = " · ".join(names.get(a, a) for a in st["alarms"]) + (f"\n{err}" if err else "")
+        if st.get("relay_mismatch"):
+            err = ("A leitura do relé diz DESLIGADO, mas o equipamento está consumindo: por isso ele aparece como "
+                   "ligado. Confira o mapa em Diagnóstico → Descobrir mapa." + (f"\n{err}" if err else ""))
         self.error.setText(err)
         self.error.setVisible(bool(err))
         can = self.ctx.commands_enabled() and eq.controllable and state in ("on", "off", "online") \
             and not self.ctx.is_busy(eq.id)
-        relay = st.get("relay_on")
-        self.btn_on.setEnabled(can and relay is not True)
-        self.btn_off.setEnabled(can and relay is not False)
+        self.btn_on.setEnabled(can and state != "on")
+        self.btn_off.setEnabled(can and state != "off")
 
 
 class MonitorPage(QWidget):
@@ -513,17 +550,28 @@ class MonitorPage(QWidget):
         main.setSpacing(12)
         root.addLayout(main, 1)
 
+        self.kpis = MonitorKpis()
+        self.kpis.problems.connect(lambda: self.status.set_value("problem"))
+        self.kpis.schedules.connect(lambda: self.go_to.emit("schedules", None))
+        main.addWidget(self.kpis)
+        self._slow_inflight = False
+        self._slow_at = 0.0
+        self.kpi_timer = QTimer(self)
+        self.kpi_timer.setInterval(60_000)
+        self.kpi_timer.timeout.connect(self._refresh_slow_kpis)
+        self.kpi_timer.start()
+
         bar = QHBoxLayout()
         bar.setSpacing(8)
         self.lines_sel = MultiSelect("Todas as linhas", "linhas", 190)
         self.lines_sel.changed.connect(self._filters_changed)
         bar.addWidget(self.lines_sel)
-        self.status = QComboBox()
-        for text, val in STATUS_FILTERS:
-            self.status.addItem(text, val)
-        self.status.setFixedWidth(176)
-        self.status.setCurrentIndex(max(0, self.status.findData(prefs.value("monitor/status", "all"))))
-        self.status.currentIndexChanged.connect(self._filters_changed)
+        saved_status = prefs.value("monitor/status", "all")
+        saved_status = "problem" if saved_status == "offline" else saved_status
+        self.status = Segmented([(text, val) for text, val in STATUS_FILTERS],
+                                saved_status if saved_status in dict((v, 1) for _, v in STATUS_FILTERS) else "all")
+        self.status.setToolTip("Mostrar só os equipamentos nesta situação (um clique).")
+        self.status.changed.connect(self._filters_changed)
         bar.addWidget(self.status)
         self.search = QLineEdit()
         self.search.setPlaceholderText("Buscar equipamento, código ou IP")
@@ -626,29 +674,39 @@ class MonitorPage(QWidget):
     def _filters_changed(self) -> None:
         prefs = settings()
         prefs.setValue("monitor/lines", [str(v) for v in self.lines_sel.selected()])
-        prefs.setValue("monitor/status", self.status.currentData())
+        prefs.setValue("monitor/status", self.status.value())
         self._rebuild()
+        self._refresh_slow_kpis(force=True)
 
     def _view_changed(self, value) -> None:
         settings().setValue("monitor/view", value)
         self.stack.setCurrentIndex(0 if value == "cards" else 1)
         self._on_snapshot(self.ctx.snapshot)
 
+    def _in_lines(self) -> list:
+        return [e for e in self.ctx.topo.equipment
+                if self.lines_sel.accepts(e.line_id if e.line_id is not None else -1)]
+
+    def _base_filtered(self) -> list:
+        """Linhas + busca (sem o filtro de situação: base das contagens do seletor)."""
+        q = self.search.text().strip().lower()
+        if not q:
+            return self._in_lines()
+        masters = {m.id: m for m in self.ctx.topo.masters}
+        out = []
+        for e in self._in_lines():
+            m = masters.get(e.master_id)
+            hay = " ".join([e.name.lower(), (e.code or "").lower(), m.host if m else "", f"s{e.slave_no:02d}"])
+            if q in hay:
+                out.append(e)
+        return out
+
     def _filtered(self) -> list:
         topo = self.ctx.topo
-        q = self.search.text().strip().lower()
-        status = self.status.currentData() or "all"
+        status = self.status.value() or "all"
         snap = self.ctx.snapshot.get("equipment", {})
-        masters = {m.id: m for m in topo.masters}
         out = []
-        for e in topo.equipment:
-            if not self.lines_sel.accepts(e.line_id if e.line_id is not None else -1):
-                continue
-            if q:
-                m = masters.get(e.master_id)
-                hay = " ".join([e.name.lower(), (e.code or "").lower(), m.host if m else "", f"s{e.slave_no:02d}"])
-                if q not in hay:
-                    continue
+        for e in self._base_filtered():
             live = snap.get(e.id) or {"state": "disabled" if not e.enabled else "unknown"}
             if not matches_status(live, status):
                 continue
@@ -728,8 +786,9 @@ class MonitorPage(QWidget):
     def _on_snapshot(self, snap: dict) -> None:
         topo = self.ctx.topo
         eqs = snap.get("equipment", {})
+        self._update_kpis(eqs)
         # Filtro por situação: se alguém mudou de estado, a lista visível muda junto
-        if (self.status.currentData() or "all") != "all":
+        if (self.status.value() or "all") != "all":
             if [e.id for e in self._filtered()] != self._visible_ids:
                 self._rebuild()
                 return
@@ -766,6 +825,82 @@ class MonitorPage(QWidget):
             sec.set_summary(total if any_power else None, on, off, offline, alarm, can_cmd)
         if self.detail.isVisible():
             self.detail.refresh()
+
+    # -- indicadores -----------------------------------------------------------
+
+    def _update_kpis(self, eqs: dict) -> None:
+        lines_eqs = [e for e in self._in_lines() if e.enabled]
+        total_w, any_power = 0.0, False
+        on = off = offline = alarm = err = mism = cons = 0
+        for e in lines_eqs:
+            st = eqs.get(e.id) or {}
+            if st.get("power_w") is not None:
+                total_w += st["power_w"]
+                any_power = True
+            s, v = st.get("state"), visual_state(st)
+            on += s == "on"
+            off += s == "off"
+            offline += s == "offline"
+            err += s == "error"
+            alarm += bool(st.get("alarms"))
+            mism += v == "mismatch"
+            cons += st.get("consuming") is True
+        pv, pu = power_parts(total_w if any_power else None)
+        self.kpis.power.set(pv, pu, f"{cons} consumindo agora" if any_power else "Sem medição de potência")
+        self.kpis.onoff.set(str(on), f"de {len(lines_eqs)}",
+                            f"{off} desligado(s)" + (f" · {offline} sem comunicação" if offline else ""))
+        parts = [f"{offline} sem comunicação" if offline else "", f"{alarm} em alarme" if alarm else "",
+                 f"{err} erro de leitura" if err else "", f"{mism} relé não confere" if mism else ""]
+        n = offline + alarm + err + mism
+        self.kpis.attention.set(str(n), "", " · ".join(p for p in parts if p) or "Tudo certo", "up" if n else "down")
+        # contagens do seletor de situação (linhas + busca)
+        counts = {"all": 0, "on": 0, "off": 0, "problem": 0}
+        for e in self._base_filtered():
+            st = eqs.get(e.id) or {"state": "disabled" if not e.enabled else "unknown"}
+            counts["all"] += 1
+            for key in ("on", "off", "problem"):
+                counts[key] += matches_status(st, key)
+        for text, val in STATUS_FILTERS:
+            self.status.set_text(val, f"{text}  {counts[val]}")
+        if time.monotonic() - self._slow_at > 60:
+            self._refresh_slow_kpis()
+
+    def _refresh_slow_kpis(self, force: bool = False) -> None:
+        """Consumo de hoje e próximo agendamento: vêm do banco, a cada minuto (ou ao trocar o filtro)."""
+        if self._slow_inflight or (not force and time.monotonic() - self._slow_at < 20):
+            return
+        self._slow_inflight = True
+        self._slow_at = time.monotonic()
+        ctx = self.ctx
+        all_lines = not self.lines_sel.selected()
+        ids = None if all_lines else [e.id for e in self._in_lines()]
+        tariff = ctx.settings.tariff_kwh
+        paused = ctx.settings.schedules_paused
+        now = datetime.now()
+
+        def load():
+            today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            kwh = ctx.reports.total_kwh(today, today + timedelta(days=1), ids)
+            return kwh, next_runs(ctx.repo.list_schedules(), now, count=1)
+
+        def done(res):
+            self._slow_inflight = False
+            kwh, runs = res
+            self.kpis.today.set(num(kwh, 1 if kwh < 1000 else 0), "kWh",
+                                f"≈ R$ {num(kwh * tariff, 2)} (tarifa R$ {num(tariff, 2)}/kWh)")
+            if paused:
+                self.kpis.next.set("Pausados", "", "Os agendamentos estão pausados (Configurações)", "up")
+            elif not runs:
+                self.kpis.next.set("—", "", "Nenhum agendamento. Clique para criar um.")
+            else:
+                r = runs[0]
+                self.kpis.next.set(r.when.strftime("%H:%M"), _day_text(r.when, now), f"{r.label} · {r.schedule.name}")
+
+        def fail(_exc):
+            self._slow_inflight = False
+            self.kpis.today.set("—", "", "Banco indisponível agora", "up")
+
+        run_bg(load, on_ok=done, on_err=fail)
 
     # -- ações ---------------------------------------------------------------
 

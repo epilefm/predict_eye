@@ -60,21 +60,21 @@ STATE_COLORS = {
     "on": SUCCESS, "online": SUCCESS,
     "off": NEUTRAL, "disabled": INK_4, "paused": NEUTRAL,
     "offline": DANGER, "alarm": DANGER,
-    "error": WARNING, "no_response": WARNING,
+    "error": WARNING, "no_response": WARNING, "mismatch": WARNING,
     "unknown": INFO, "connecting": INFO,
 }
 STATE_SOFT = {
     "on": SUCCESS_SOFT, "online": SUCCESS_SOFT,
     "off": NEUTRAL_SOFT, "disabled": NEUTRAL_SOFT, "paused": NEUTRAL_SOFT,
     "offline": DANGER_SOFT, "alarm": DANGER_SOFT,
-    "error": WARNING_SOFT, "no_response": WARNING_SOFT,
+    "error": WARNING_SOFT, "no_response": WARNING_SOFT, "mismatch": WARNING_SOFT,
     "unknown": INFO_SOFT, "connecting": INFO_SOFT,
 }
 STATE_INK = {
     "on": SUCCESS_INK, "online": SUCCESS_INK,
     "off": INK_2, "disabled": INK_3, "paused": INK_2,
     "offline": DANGER_INK, "alarm": DANGER_INK,
-    "error": WARNING_INK, "no_response": WARNING_INK,
+    "error": WARNING_INK, "no_response": WARNING_INK, "mismatch": WARNING_INK,
     "unknown": INFO_INK, "connecting": INFO_INK,
 }
 
@@ -314,7 +314,9 @@ QFrame#Banner[tone="info"] QLabel#BannerText {{ color: #1E3A8A; }}
 QFrame#Banner[tone="success"] QLabel#BannerText {{ color: #14532D; }}
 
 /* ---------- superfícies ---------- */
-QFrame#Card, QFrame#Section {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#Card, QFrame#Section, QFrame#CardLink {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#CardLink:hover {{ border-color: {BORDER_STRONG}; background: {SURFACE}; }}
+QLabel#KpiValueSm {{ font-family: "{display}"; font-size: 22px; font-weight: 600; }}
 QLabel#SectionTitle {{ font-family: "{title}"; font-size: 15px; font-weight: 600; }}
 QLabel#Muted {{ color: {INK_3}; font-size: 12px; }}
 QLabel#Help {{ color: {INK_3}; font-size: 12px; }}
@@ -344,7 +346,7 @@ QFrame#Tile {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 
 QFrame#Tile:hover {{ border-color: {BORDER_STRONG}; }}
 QFrame#Tile[state="offline"] {{ background: #FEF2F2; border-color: #FECACA; }}
 QFrame#Tile[state="alarm"] {{ border-color: #FCA5A5; }}
-QFrame#Tile[state="error"] {{ border-color: #FDE68A; }}
+QFrame#Tile[state="error"], QFrame#Tile[state="mismatch"] {{ border-color: #FDE68A; }}
 QFrame#Tile[state="disabled"] {{ background: {SURFACE}; }}
 QFrame#Tile[selected="true"] {{ border: 2px solid {ACCENT}; }}
 QLabel#TileName {{ font-size: 13px; font-weight: 600; }}
@@ -356,7 +358,7 @@ QLabel#StateChip {{ border-radius: 6px; padding: 2px 8px; font-size: 11px; font-
 QLabel#StateChip[state="on"], QLabel#StateChip[state="online"] {{ background: {SUCCESS_SOFT}; color: {SUCCESS_INK}; }}
 QLabel#StateChip[state="off"], QLabel#StateChip[state="paused"] {{ background: {MUTED}; color: {INK_2}; }}
 QLabel#StateChip[state="offline"], QLabel#StateChip[state="alarm"] {{ background: {DANGER}; color: #FFFFFF; }}
-QLabel#StateChip[state="error"], QLabel#StateChip[state="no_response"] {{ background: {WARNING_SOFT}; color: {WARNING_INK}; }}
+QLabel#StateChip[state="error"], QLabel#StateChip[state="no_response"], QLabel#StateChip[state="mismatch"] {{ background: {WARNING_SOFT}; color: {WARNING_INK}; }}
 QLabel#StateChip[state="unknown"], QLabel#StateChip[state="connecting"] {{ background: {INFO_SOFT}; color: {INFO_INK}; }}
 QLabel#StateChip[state="disabled"] {{ background: {MUTED}; color: {INK_3}; }}
 

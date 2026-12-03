@@ -14,6 +14,7 @@ from ..db.reports import Reports
 from ..db.repo import Repository
 from ..device.profile import Profile
 from ..engine.engine import CollectorEngine
+from ..engine.state import consuming
 from ..model import Equipment, Line, Master, Settings
 from .tasks import run_bg
 
@@ -152,7 +153,10 @@ class AppContext(QObject):
             alive = bool(lease and lease["age_s"] < 30)
             self.remote_info = lease
             for st in snap["equipment"].values():
-                st["alarms"] = [a for a in (st.get("alarms") or "").split(",") if a]
+                flags = [a for a in (st.get("alarms") or "").split(",") if a]
+                st["relay_mismatch"] = "relay_mismatch" in flags
+                st["alarms"] = [a for a in flags if a != "relay_mismatch"]
+                st["consuming"] = consuming(st)
                 if not alive:
                     # Coleta parada: não mostra "ligado" com dado velho.
                     when = st.get("ts")

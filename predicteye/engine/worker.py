@@ -27,6 +27,7 @@ from ..modbus.client import (
     ModbusTimeout,
 )
 from ..model import Equipment, Master, Settings
+from .state import consuming
 
 log = logging.getLogger(__name__)
 
@@ -270,6 +271,21 @@ class MasterWorker(threading.Thread):
                 if self._read_one(rt) == "connection":
                     return
 
+    def _confirm_by_consumption(self, client: ModbusClient, rt: "_EqRuntime", on: bool) -> str:
+        """Lê a medição logo após o comando. Retorna a medida que confirma, ou "" se não confirma."""
+        for wait in (0.5, 1.5):
+            time.sleep(wait)
+            try:
+                sample = read_slave(client, self.profile, rt.eq.slave_no)
+            except ModbusError:
+                return ""
+            if consuming(sample) is on:
+                p, i = sample.get("power_w"), sample.get("current_a")
+                if p is not None:
+                    return f"{p:.0f} W".replace(".", ",")
+                return f"{(i or 0):.2f} A".replace(".", ",")
+        return ""
+
     def _read_one(self, rt: _EqRuntime) -> str:
         client = self._client
         if client is None:
@@ -349,8 +365,19 @@ class MasterWorker(threading.Thread):
         try:
             state = write_relay(client, self.profile, rt.eq.slave_no, on)
         except RelayVerifyError as exc:
-            cmd.finish(False, str(exc))
+            # A leitura do relé não confirmou. Antes de dar como falha, confere pelo consumo: se o
+            # equipamento parou (desligar) ou começou a consumir (ligar), o comando funcionou e o
+            # endereço do "estado do relé" no perfil é que está errado.
+            how = self._confirm_by_consumption(client, rt, on)
             self._poll_now.add(rt.eq.id)
+            if how:
+                cmd.finish(True, f"{'Ligado' if on else 'Desligado'} — confirmado pelo consumo ({how}). A leitura do "
+                                 "estado do relé não confere: confira o mapa em Diagnóstico → Descobrir mapa.")
+            elif on:
+                cmd.finish(False, f"{exc} Se o equipamento ligou (e só não está consumindo agora), confira o "
+                                  "endereço do 'estado do relé' no perfil.")
+            else:
+                cmd.finish(False, str(exc))
             return
         except ModbusConnectionError as exc:
             self._on_master_failure(str(exc))

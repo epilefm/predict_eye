@@ -5,7 +5,11 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 único, com:
 
 - **Monitoramento ao vivo** de cada master e de cada equipamento: ligado/desligado, sem
-  comunicação, potência, corrente, tensão, **temperatura** e fator de potência. Filtro por várias
+  comunicação, potência, corrente, tensão, **temperatura** e fator de potência. No topo, os
+  indicadores do que importa ver de longe: potência agora, consumo de hoje (kWh e R$), quantos estão
+  ligados, o que precisa de atenção e a **próxima ação automática** (o próximo ligar/desligar
+  programado). Cada cartão tem uma faixa colorida de estado (verde ligado, cinza desligado, vermelho
+  sem comunicação ou alarme, amarelo leitura que não confere). Filtro por várias
   linhas ao mesmo tempo, por situação (ligados, desligados, com problema) e busca por nome, código ou
   IP. Duas visualizações: **cartões** ou **lista** compacta e ordenável (com o IP do master).
 - **Aviso imediato** quando um master ou equipamento para de responder ou entra em alarme
@@ -28,7 +32,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.3.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.4.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -48,8 +52,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.3.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.3.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.4.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.4.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -65,6 +69,33 @@ Na primeira abertura, o app pergunta onde guardar os dados (SQL Server ou arquiv
 4. **Detectar slaves**: o app pergunta a cada número de 1 a 40 e cadastra os que responderem.
 5. **Diagnóstico → Ler registradores**: confirme o mapa de registradores (veja abaixo) e marque
    o perfil como *conferido*.
+
+## Ligado ou desligado: como o app decide
+
+Ligar e desligar é a função principal. O estado mostrado combina duas leituras do módulo:
+
+| Leitura do relé | Consumo (corrente/potência) | O app mostra |
+|---|---|---|
+| ligado | sim | **Ligado** |
+| ligado | não | **Ligado · sem consumo** (energizado, mas a máquina está parada) |
+| desligado | não | **Desligado** |
+| desligado | **sim** | **Ligado · relé não confere** (amarelo), com um aviso em Eventos |
+| sem leitura | sim / não | Ligado / Desligado pelo consumo |
+
+"Relé não confere" quer dizer que o endereço do *estado do relé* no perfil está errado: não existe
+consumo com o equipamento desligado. Rode *Diagnóstico → Descobrir mapa*, que acha o endereço certo.
+O botão sempre segue o que está na tela: um equipamento mostrado como ligado tem o botão **Desligar**.
+
+Consumo quer dizer corrente de pelo menos 0,15 A e potência de pelo menos 30 W. Abaixo disso é resíduo
+de medição. Com as duas medidas, elas precisam concordar.
+
+**Confirmação dos comandos:** depois de ligar ou desligar, o app lê o relé de volta. Se essa leitura
+não confirmar, ele confere pelo consumo antes de dar o comando como falho ("Desligado — confirmado pelo
+consumo"). Se nem o relé nem o consumo confirmarem, o comando aparece como **falha**, nunca como sucesso.
+
+**A coleta nunca liga nem desliga nada:** ela só lê. Os equipamentos só são acionados por um clique
+(com quem fez registrado em Eventos), por um agendamento seu, ou pelo assistente "Descobrir mapa" quando
+você escolhe "o app desliga", com confirmação antes.
 
 ## Modo demonstração
 

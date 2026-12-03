@@ -392,7 +392,8 @@ class CollectorEngine:
             "equipment_id": eid, "ts": now, "state": st["state"], "relay_on": st["relay_on"],
             "voltage_v": st["voltage_v"], "current_a": st["current_a"], "power_w": st["power_w"],
             "energy_kwh": st["energy_kwh"], "temp_c": st["temp_c"], "pf": st["pf"],
-            "alarms": ",".join(st["alarms"])[:400], "error": (st["error"] or "")[:400],
+            "alarms": ",".join(st["alarms"] + (["relay_mismatch"] if st.get("relay_mismatch") else []))[:400],
+            "error": (st["error"] or "")[:400],
             "last_ok_at": st["last_ok_at"].replace(microsecond=0) if st["last_ok_at"] else None,
         } for eid, st in eqs.items()]
         masters = [{

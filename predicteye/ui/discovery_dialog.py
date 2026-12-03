@@ -370,6 +370,8 @@ class DiscoveryDialog(QDialog):
         lay.setSpacing(10)
         self.summary = Banner("", "info")
         lay.addWidget(self.summary)
+        self.relay_line = Banner("", "info")
+        lay.addWidget(self.relay_line)
         self.msgs = label("", "Help", wrap=True)
         lay.addWidget(self.msgs)
         self.table = QTableWidget(0, 7)
@@ -463,6 +465,17 @@ class DiscoveryDialog(QDialog):
                              "veja as observações abaixo.", "warning")
         else:
             self.summary.set("Nada foi reconhecido. Veja as observações e mande o relatório para análise.", "warning")
+        if cap.off_method == "app" and res.off_effective:
+            self.relay_line.set("Liga/desliga pelo app: FUNCIONOU. O equipamento desligou e religou durante o teste.",
+                                "success")
+        elif cap.off_method == "app":
+            self.relay_line.set("Liga/desliga pelo app: o módulo aceitou o comando, mas o equipamento NÃO desligou. "
+                                "Confira o \"Comando do relé\" no perfil (Diagnóstico → passo 5 testa endereços).",
+                                "danger")
+        else:
+            self.relay_line.set("O liga/desliga pelo app não foi testado agora (você escolheu "
+                                + ("desligar na máquina" if cap.off_method == "manual" else "não desligar")
+                                + "). Para testar, rode de novo com \"O app desliga\".", "info")
         msgs = list(res.messages)
         if cap.off_method == "manual":
             msgs.insert(0, "Pode religar o equipamento na máquina.")

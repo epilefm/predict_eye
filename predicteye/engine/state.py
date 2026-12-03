@@ -31,6 +31,45 @@ MASTER_STATE_LABELS = {
 }
 
 
+# Abaixo disso é resíduo de medição (fuga do SSR desligado, ruído), não um equipamento funcionando.
+CONSUMING_MIN_W = 30.0
+CONSUMING_MIN_A = 0.15
+
+
+def consuming(values: dict) -> bool | None:
+    """O equipamento está consumindo energia agora? None = o módulo não mede corrente nem potência.
+
+    Com potência e corrente, as duas precisam concordar (evita que um endereço errado no mapa,
+    lendo um número qualquer, faça um equipamento desligado parecer ligado).
+    """
+    p, i = values.get("power_w"), values.get("current_a")
+    checks = []
+    if p is not None:
+        checks.append(p >= CONSUMING_MIN_W)
+    if i is not None:
+        checks.append(i >= CONSUMING_MIN_A)
+    if not checks:
+        return None
+    return all(checks)
+
+
+def effective_state(relay: bool | None, cons: bool | None) -> str:
+    """Ligado/desligado considerando o relé E o consumo.
+
+    - relé ligado → ligado (mesmo sem consumo: a máquina pode estar parada, mas energizada);
+    - relé desligado, mas consumindo → ligado (não existe consumo com o equipamento desligado:
+      a leitura do relé é que está errada — veja relay_mismatch);
+    - sem leitura do relé → decide pelo consumo.
+    """
+    if relay:
+        return "on"
+    if relay is False:
+        return "on" if cons else "off"
+    if cons is None:
+        return "online"
+    return "on" if cons else "off"
+
+
 def _n(value: float, decimals: int = 1) -> str:
     return f"{value:.{decimals}f}".replace(".", ",")
 
@@ -99,8 +138,21 @@ class StateStore:
             st["relay_on"] = relay
             st["ts"] = sample["ts"]
             st["last_ok_at"] = sample["ts"]
+            cons = consuming(st)
+            st["consuming"] = cons
+            mismatch = relay is False and cons is True
+            if mismatch and not st.get("relay_mismatch"):
+                master_id = self._eq_meta[eq_id].master_id if eq_id in self._eq_meta else None
+                power = st.get("power_w")
+                how = f"{_n(power, 0)} W" if power is not None else f"{_n(st.get('current_a') or 0, 2)} A"
+                self._on_event(
+                    "warning", "relay",
+                    f"{self.eq_label(eq_id)}: o relé aparece DESLIGADO, mas o equipamento está consumindo ({how}). "
+                    "Ele é mostrado como ligado. A leitura do estado do relé no perfil provavelmente está no "
+                    "endereço errado: rode Diagnóstico → Descobrir mapa.", eq_id, master_id)
+            st["relay_mismatch"] = mismatch
             if not st["error"]:
-                st["state"] = "on" if relay else "off" if relay is not None else "online"
+                st["state"] = effective_state(relay, cons)
             self._check_alarms(eq_id, st)
 
     def on_eq_comm(self, eq_id: int, info: dict) -> None:
@@ -129,8 +181,7 @@ class StateStore:
                 elif prev == "error":
                     self._on_event("info", "online", f"{label}: leitura normalizada.", eq_id, master_id)
                 if st["state"] in ("offline", "error", "unknown"):
-                    relay = st.get("relay_on")
-                    st["state"] = "on" if relay else "off" if relay is not None else "online"
+                    st["state"] = effective_state(st.get("relay_on"), st.get("consuming"))
 
     def on_master(self, master_id: int, info: dict) -> None:
         with self._lock:
@@ -204,7 +255,7 @@ class StateStore:
 def _blank_equipment() -> dict:
     return {"state": "unknown", "relay_on": None, "voltage_v": None, "current_a": None, "power_w": None,
             "energy_kwh": None, "temp_c": None, "pf": None, "alarms": [], "error": "", "ts": None,
-            "last_ok_at": None}
+            "last_ok_at": None, "consuming": None, "relay_mismatch": False}
 
 
 def _blank_master() -> dict:
