@@ -343,3 +343,73 @@ def test_old_profile_json_still_loads():
     assert "power_from_current" not in old
     p = Profile.from_json(old)
     assert p.power_from_current is False and p.nominal_voltage_v == 220.0
+
+
+# -- dados reais da fábrica ---------------------------------------------------------
+
+
+def _capture_from_report(path) -> D.Capture:
+    """Remonta a captura a partir das "leituras cruas" de um relatório do assistente."""
+    import re
+
+    cap = D.Capture("10.0.0.1", 502, "rtu", 1, 1)
+    blocks: dict[tuple[int, int], dict[int, tuple[list, list]]] = {}
+    zeros: dict[tuple[int, int], list[int]] = {}
+    fc, base = 3, 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("-- função"):
+            fc = int(re.search(r"função (\d+)", line).group(1))
+            base = 125 if "125" in line else 0
+            continue
+        m = re.match(r"\s*(\d+): (.*)", line)
+        if m:
+            on, off = (part.split() for part in m.group(2).split("|"))
+            blocks.setdefault((fc, base), {})[int(m.group(1))] = (on, off)
+            continue
+        m = re.match(r"\s*sempre 0: (.*)", line)
+        if m:
+            for part in m.group(1).split(","):
+                a, _, b = part.strip().partition("–")
+                zeros.setdefault((fc, base), []).extend(range(int(a), int(b or a) + 1))
+    n_on, n_off = 121, 21
+    for i in range(n_on + n_off):
+        phase, k = ("on", i) if i < n_on else ("off", i - n_on)
+        values: dict[int, dict[int, int]] = {}
+        for (bfc, base), regs in blocks.items():
+            seq = [(addr, (on if phase == "on" else off)[k]) for addr, (on, off) in regs.items()]
+            if all(tok == "·" for _, tok in seq):
+                continue                                  # a leitura desta faixa falhou nesta rodada
+            dest = values.setdefault(bfc, {})
+            for addr, tok in seq:
+                if tok != "·":
+                    dest[addr] = int(tok)
+            for addr in zeros.get((bfc, base), []):
+                dest[addr] = 0
+        cap.snapshots.append(D.Snapshot(float(i), phase, values))
+    cap.ranges = [D.ReadRange(3, 0, 125), D.ReadRange(4, 0, 125), D.ReadRange(4, 125, 75)]
+    cap.off_method = "manual"
+    return cap
+
+
+def test_real_single_module_readings_are_not_misread():
+    """Na fábrica (v1.4.0) o assistente "achou" corrente/potência em lixo esporádico (o mesmo 4 e 600
+    em 3 de 121 leituras), tensão num byte de configuração (25344↔25600 = 99↔100) e fator de
+    potência na cópia da temperatura (FC04 131). Com os mesmos dados, nada disso pode se repetir."""
+    import pathlib
+
+    cap = _capture_from_report(pathlib.Path(__file__).parent / "data" / "leituras_modulo_real_unico.txt")
+    prof = default_wyes_profile()
+    prof.points["temperature"] = Point(fc=4, address=6, type="int16", scale=0.1)
+    res = D.analyze(cap, prof)
+    s = res.suggestions
+    assert "current" not in s and "power" not in s, {k: v.point for k, v in s.items()}
+    assert "voltage" not in s and "power_factor" not in s
+    t = s["temperature"].point
+    assert (t.fc, t.address, s["temperature"].confidence) == (4, 6, "alta")   # a temperatura real
+    assert res.off_effective is False                       # nada caiu ao desligar na máquina
+    assert any("nenhuma medida caiu para zero" in m for m in res.messages)
+    assert any("corrente nem a potência" in m for m in res.messages)
+    # a conferência do mapa não pode chamar de "inexistente" um endereço que só falhou numa rodada
+    prof.points["voltage"] = Point(fc=3, address=48, type="uint16", scale=0.01)
+    res2 = D.analyze(cap, prof)
+    assert res2.checks["voltage"].verdict != "sem dados"

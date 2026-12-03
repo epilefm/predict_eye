@@ -51,6 +51,11 @@ class WyesSimulator:
         self.rand = random.Random(seed)
         self.time_scale = time_scale
         self.slaves = {n: SimSlave(n, w, energy_kwh=self.rand.uniform(100, 3000)) for n, w in slaves.items()}
+        self.write_lock = False           # True: comando só vale se o registrador de destravar estiver aberto
+        self.lock_address = 0
+        self.lock_open_value = 1
+        self._relay_shadow: dict[int, int] = {}
+        self.server.on_write = self._on_write
         for s in self.slaves.values():
             unit = self.profile.unit_for(s.slave_no)
             mem = self.server.unit(unit)
@@ -87,6 +92,23 @@ class WyesSimulator:
             self.server.silent_units.add(unit)
         else:
             self.server.silent_units.discard(unit)
+
+    def _on_write(self, unit: int, kind: str, address: int, value: int) -> None:
+        """Com a trava ligada, escrever no relé sem destravar antes não muda nada (o módulo ignora).
+        Chamado pelo servidor com a memória do slave já travada (lock)."""
+        r = self.profile.relay
+        mem = self.server.units.get(unit)
+        if mem is None or not self.write_lock:
+            return
+        slave = next((s for s in self.slaves.values() if self.profile.unit_for(s.slave_no) == unit), None)
+        if slave is None or address != self.profile.address_for(slave.slave_no, r.address):
+            return
+        if mem.holding.get(self.lock_address, 0) != self.lock_open_value:
+            # volta ao estado anterior: o comando foi "aceito" (ACK), mas não acionou nada
+            if kind == "coil":
+                mem.coils[address] = bool(r.on_value) if slave.relay_on else bool(r.off_value)
+            else:
+                mem.holding[address] = r.on_value if slave.relay_on else r.off_value
 
     # -- física simplificada ----------------------------------------------
 

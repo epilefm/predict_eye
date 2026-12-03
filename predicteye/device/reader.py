@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 
-from ..modbus.client import ModbusClient, ModbusProtocolError
+from ..modbus.client import ModbusClient, ModbusExceptionResponse, ModbusProtocolError
 from ..modbus.codec import decode, scaled
 from .profile import Profile, plan_reads
 
@@ -21,11 +21,22 @@ SAMPLE_KEYS = {
 
 
 def read_slave(client: ModbusClient, profile: Profile, slave_no: int) -> dict:
-    """Lê todas as grandezas ativas. Propaga exceções Modbus para o chamador."""
+    """Lê todas as grandezas ativas.
+
+    Um endereço que o módulo recusa (exceção Modbus) não derruba as outras medidas: aquele bloco
+    fica de fora e é listado em sample["_unreadable"]. Só se TODOS os blocos forem recusados a
+    exceção sobe. Falta de resposta e conexão caída sobem sempre (o slave não está respondendo).
+    """
     sample: dict = {}
     points = profile.active_points()
-    for block in plan_reads(profile, slave_no):
-        raw = client.read(block.fc, block.unit, block.start, block.count)
+    blocks = plan_reads(profile, slave_no)
+    refused: list[tuple] = []
+    for block in blocks:
+        try:
+            raw = client.read(block.fc, block.unit, block.start, block.count)
+        except ModbusExceptionResponse as exc:
+            refused.append((block, exc))
+            continue
         for key in block.keys:
             p = points[key]
             rel = profile.address_for(slave_no, p.address) - block.start
@@ -37,6 +48,10 @@ def read_slave(client: ModbusClient, profile: Profile, slave_no: int) -> dict:
             else:
                 value = scaled(decode(values, p.type, p.word_order, p.bit), p.scale, p.offset)
             sample[SAMPLE_KEYS.get(key, key)] = value
+    if refused and len(refused) == len(blocks):
+        raise refused[0][1]
+    if refused:
+        sample["_unreadable"] = sorted({k for b, _ in refused for k in b.keys})
     if "relay_on" in sample:
         sample["relay_on"] = bool(sample["relay_on"])
     derive_power(sample, profile)
@@ -89,6 +104,10 @@ def write_relay(client: ModbusClient, profile: Profile, slave_no: int, on: bool)
         raise RelayVerifyError("Este perfil não tem comando de relé configurado.")
     unit = profile.unit_for(slave_no)
     addr = profile.address_for(slave_no, r.address)
+    if r.unlock_enabled:
+        # destrava a escrita remota antes do comando (controladores com "write lock")
+        client.write_register(unit, profile.address_for(slave_no, r.unlock_address), int(r.unlock_value))
+        time.sleep(0.05)
     if r.fc == 5:
         coil_value = bool(r.on_value) if on else bool(r.off_value)
         client.write_coil(unit, addr, coil_value)
@@ -98,7 +117,12 @@ def write_relay(client: ModbusClient, profile: Profile, slave_no: int, on: bool)
     if not profile.verify_after_write:
         return None
     time.sleep(max(0, profile.verify_delay_ms) / 1000.0)
-    state = read_relay(client, profile, slave_no)
+    try:
+        state = read_relay(client, profile, slave_no)
+    except ModbusExceptionResponse:
+        # O módulo não aceita a leitura do estado (ex.: não tem a função 01). O comando foi
+        # enviado e aceito; só não dá para confirmar por aqui.
+        return None
     if state is None:
         return None
     if state != on:

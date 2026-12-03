@@ -136,6 +136,7 @@ class StateStore:
                     st[key] = sample[key]
             relay = sample.get("relay_on")
             st["relay_on"] = relay
+            st["unreadable"] = list(sample.get("_unreadable", []))
             st["ts"] = sample["ts"]
             st["last_ok_at"] = sample["ts"]
             cons = consuming(st)
@@ -255,7 +256,7 @@ class StateStore:
 def _blank_equipment() -> dict:
     return {"state": "unknown", "relay_on": None, "voltage_v": None, "current_a": None, "power_w": None,
             "energy_kwh": None, "temp_c": None, "pf": None, "alarms": [], "error": "", "ts": None,
-            "last_ok_at": None, "consuming": None, "relay_mismatch": False}
+            "last_ok_at": None, "consuming": None, "relay_mismatch": False, "unreadable": []}
 
 
 def _blank_master() -> dict:

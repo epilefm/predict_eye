@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QProgressBar,
     QRadioButton,
     QSpinBox,
@@ -423,14 +425,26 @@ class DiscoveryDialog(QDialog):
         tl.setContentsMargins(0, 0, 0, 0)
         tl.setSpacing(2)
         tl.addWidget(label("Onde aplicar", "FieldLabel"))
+        self.t_new = QRadioButton(f"Criar um perfil novo para o master {self.master.name} (recomendado)")
         self.t_update = QRadioButton()
-        self.t_new = QRadioButton(f"Criar um perfil novo só para o master {self.master.name}")
         self.t_group = QButtonGroup(self)
         self.t_group.addButton(self.t_update, 0)
         self.t_group.addButton(self.t_new, 1)
-        self.t_update.setChecked(True)
-        tl.addWidget(self.t_update)
+        self.t_new.setChecked(True)
         tl.addWidget(self.t_new)
+        self.others_box = QWidget()
+        ol = QHBoxLayout(self.others_box)
+        ol.setContentsMargins(24, 0, 0, 0)
+        self._others: set[int] = set()
+        self.others_btn = button("Usar também em outros masters…", None, self._pick_others, icon_name="server")
+        self.others_btn.setToolTip("Marque os masters com o MESMO tipo de módulo (ex.: as outras linhas de "
+                                   "módulo único).")
+        ol.addWidget(self.others_btn)
+        ol.addStretch(1)
+        self.others_box.setVisible(len(self.ctx.topo.masters) > 1)
+        tl.addWidget(self.others_box)
+        tl.addWidget(self.t_update)
+        self.t_new.toggled.connect(self.others_btn.setEnabled)
         lay.addWidget(target)
 
         rep = QHBoxLayout()
@@ -498,7 +512,7 @@ class DiscoveryDialog(QDialog):
 
         used = sum(1 for m in self.ctx.topo.masters if m.profile_id == self.master.profile_id)
         self.t_update.setText(f"Atualizar o perfil \"{self.base_profile.name}\" — usado por {used} master(s). "
-                              "Uma cópia do mapa atual é guardada.")
+                              "Só faça isso se TODOS forem o mesmo tipo de módulo. Uma cópia do mapa atual é guardada.")
         self.report_label.setText(f"Relatório do teste salvo: {path.name} (pasta de logs). Mande este arquivo se "
                                   "precisar de ajuda." if path else "Não foi possível salvar o relatório na pasta de logs.")
         self.report_label.setToolTip(str(path) if path else "")
@@ -768,6 +782,7 @@ class DiscoveryDialog(QDialog):
         master = copy.deepcopy(self.master)
         base = copy.deepcopy(self.base_profile)
         pid = self.master.profile_id
+        others = [copy.deepcopy(m) for m in self.ctx.topo.masters if m.id in self._others]
 
         def work():
             if update_shared and pid:
@@ -776,10 +791,11 @@ class DiscoveryDialog(QDialog):
                 repo.save_profile(None, backup)
                 new.name = base.name
                 return repo.save_profile(pid, new)
-            new.name = f"{base.name} — {master.name} ({stamp})"[:120]
+            new.name = f"Mapa de {master.name} ({stamp})"[:120]
             new_id = repo.save_profile(None, new)
-            master.profile_id = new_id
-            repo.save_master(master)
+            for mm in [master] + others:
+                mm.profile_id = new_id
+                repo.save_master(mm)
             return new_id
 
         self.primary.setEnabled(False)
@@ -797,6 +813,40 @@ class DiscoveryDialog(QDialog):
             self.apply_error.setText(error_text(exc))
 
         run_bg(work, on_ok=done, on_err=fail)
+
+    def _pick_others(self) -> None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Usar também em")
+        dlg.setMinimumSize(460, 440)
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.addWidget(label("Marque só os masters com o MESMO tipo de módulo deste teste.", "Help", wrap=True))
+        lst = QListWidget()
+        for m in self.ctx.topo.masters:
+            if m.id == self.master.id:
+                continue
+            it = QListWidgetItem(f"{m.name}  ({m.host})")
+            it.setData(Qt.ItemDataRole.UserRole, m.id)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if m.id in self._others else Qt.CheckState.Unchecked)
+            lst.addItem(it)
+        lay.addWidget(lst, 1)
+        row = QHBoxLayout()
+
+        def mark(on: bool) -> None:
+            for i in range(lst.count()):
+                lst.item(i).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+        row.addWidget(button("Marcar todos", None, lambda: mark(True)))
+        row.addWidget(button("Desmarcar todos", None, lambda: mark(False)))
+        row.addStretch(1)
+        row.addWidget(button("OK", "primary", dlg.accept))
+        lay.addLayout(row)
+        if dlg.exec():
+            self._others = {lst.item(i).data(Qt.ItemDataRole.UserRole) for i in range(lst.count())
+                            if lst.item(i).checkState() == Qt.CheckState.Checked}
+            self.others_btn.setText(f"Usar também em {len(self._others)} outro(s) master(s)…" if self._others
+                                    else "Usar também em outros masters…")
 
     def _open_folder(self) -> None:
         folder = self.report_path.parent if self.report_path else logs_dir()

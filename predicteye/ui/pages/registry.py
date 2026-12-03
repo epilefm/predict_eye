@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDialog,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -420,6 +421,10 @@ class ProfileEditor(QWidget):
         left.addWidget(self.list, 1)
         left.addWidget(button("Duplicar perfil", None, self._duplicate,
                               "Cria uma cópia para testar outro mapa sem mexer no atual.", icon_name="plus"))
+        self.use_btn = button("Usar em vários masters…", None, self._assign_masters,
+                              "Escolha de uma vez quais masters usam este perfil (ex.: todas as linhas de módulo "
+                              "único).", icon_name="server")
+        left.addWidget(self.use_btn)
         self.del_btn = button("Excluir perfil", "danger", self._delete, icon_name="trash")
         left.addWidget(self.del_btn)
         root.addLayout(left)
@@ -551,6 +556,12 @@ class ProfileEditor(QWidget):
         self.r_on.setRange(0, 65535)
         self.r_off = QSpinBox()
         self.r_off.setRange(0, 65535)
+        self.r_unlock = QCheckBox("Antes de cada comando, destravar a escrita (função 06)")
+        self.r_unlock_addr = QSpinBox()
+        self.r_unlock_addr.setRange(0, 65535)
+        self.r_unlock_val = QSpinBox()
+        self.r_unlock_val.setRange(0, 65535)
+        self.r_unlock.toggled.connect(lambda on: (self.r_unlock_addr.setEnabled(on), self.r_unlock_val.setEnabled(on)))
         self.verify = QCheckBox("Confirmar lendo o estado do relé após o comando")
         self.verify_ms = QSpinBox()
         self.verify_ms.setRange(0, 10000)
@@ -563,9 +574,13 @@ class ProfileEditor(QWidget):
         relay_box.addWidget(Field("Endereço", self.r_addr), 2, 1)
         relay_box.addWidget(Field("Valor que LIGA", self.r_on, "Coil: 1 = ON. Relé invertido (NF)? Troque os valores."), 3, 0)
         relay_box.addWidget(Field("Valor que DESLIGA", self.r_off), 3, 1)
-        relay_box.addWidget(self.verify, 4, 0)
-        relay_box.addWidget(Field("Esperar antes de confirmar", self.verify_ms), 4, 1)
-        relay_box.addWidget(self.confirmed, 5, 0, 1, 2)
+        relay_box.addWidget(self.r_unlock, 4, 0, 1, 2)
+        relay_box.addWidget(Field("Endereço da trava", self.r_unlock_addr, "Ex.: 0"), 5, 0)
+        relay_box.addWidget(Field("Valor que destrava", self.r_unlock_val,
+                                  "Ex.: 1. Módulos com trava de escrita ignoram o comando sem isso."), 5, 1)
+        relay_box.addWidget(self.verify, 6, 0)
+        relay_box.addWidget(Field("Esperar antes de confirmar", self.verify_ms), 6, 1)
+        relay_box.addWidget(self.confirmed, 7, 0, 1, 2)
         lay.addLayout(relay_box)
         self.error = label("", "Error", wrap=True)
         lay.addWidget(self.error)
@@ -632,6 +647,11 @@ class ProfileEditor(QWidget):
         self.r_addr.setValue(p.relay.address)
         self.r_on.setValue(p.relay.on_value)
         self.r_off.setValue(p.relay.off_value)
+        self.r_unlock.setChecked(p.relay.unlock_enabled)
+        self.r_unlock_addr.setValue(p.relay.unlock_address)
+        self.r_unlock_val.setValue(p.relay.unlock_value)
+        self.r_unlock_addr.setEnabled(p.relay.unlock_enabled)
+        self.r_unlock_val.setEnabled(p.relay.unlock_enabled)
         self.verify.setChecked(p.verify_after_write)
         self.verify_ms.setValue(p.verify_delay_ms)
         self.confirmed.setChecked(p.confirmed)
@@ -663,7 +683,9 @@ class ProfileEditor(QWidget):
             unit_offset=self.unit_offset.value(), fixed_unit=self.fixed_unit.value(), block_stride=self.stride.value(),
             points=points,
             relay=RelayWrite(fc=self.r_fc.currentData(), address=self.r_addr.value(), on_value=self.r_on.value(),
-                             off_value=self.r_off.value(), enabled=self.r_enabled.isChecked()),
+                             off_value=self.r_off.value(), enabled=self.r_enabled.isChecked(),
+                             unlock_enabled=self.r_unlock.isChecked(), unlock_address=self.r_unlock_addr.value(),
+                             unlock_value=self.r_unlock_val.value()),
             verify_after_write=self.verify.isChecked(), verify_delay_ms=self.verify_ms.value(),
             confirmed=self.confirmed.isChecked(), notes=getattr(self, "_notes", ""),
             power_from_current=self.derive.isChecked(), nominal_voltage_v=float(self.d_volts.value()),
@@ -693,6 +715,13 @@ class ProfileEditor(QWidget):
 
         run_bg(self.ctx.repo.save_profile, self.current_id, p, on_ok=done, on_err=fail)
 
+    def _assign_masters(self) -> None:
+        if self.current_id is None:
+            return
+        dlg = AssignProfileDialog(self, self.ctx, self.current_id)
+        if dlg.exec():
+            self.ctx.reload_topology()
+
     def _duplicate(self) -> None:
         p = self._collect()
         names = {pp.name for _, pp in self.ctx.topo.profiles}
@@ -719,3 +748,89 @@ class ProfileEditor(QWidget):
         d = default_wyes_profile()
         d.name = self.name.text().strip() or d.name
         self._load(d)
+
+
+class AssignProfileDialog(QDialog):
+    """Marca de uma vez quais masters usam um perfil (as linhas de módulo único usam o mesmo mapa)."""
+
+    def __init__(self, parent, ctx: AppContext, profile_id: int):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.profile_id = profile_id
+        prof = ctx.topo.profile(profile_id)
+        names = {pid: p.name for pid, p in ctx.topo.profiles}
+        self.setWindowTitle("Usar o perfil em vários masters")
+        self.setMinimumSize(560, 520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(10)
+        lay.addWidget(label(f"Quais masters usam \"{prof.name if prof else '?'}\"?", "SectionTitle"))
+        lay.addWidget(label("Marque os masters do mesmo tipo de módulo. Desmarcar um master que usa este perfil o "
+                            "passa para o mapa inicial. A coleta muda em poucos segundos.", "Help", wrap=True))
+        self.list = QListWidget()
+        for m in ctx.topo.masters:
+            it = QListWidgetItem(f"{m.name}  ({m.host}:{m.port})  —  hoje: {names.get(m.profile_id, '?')}")
+            it.setData(Qt.ItemDataRole.UserRole, m.id)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if m.profile_id == profile_id else Qt.CheckState.Unchecked)
+            self.list.addItem(it)
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        row.addWidget(button("Marcar todos", None, lambda: self._mark(True)))
+        row.addWidget(button("Desmarcar todos", None, lambda: self._mark(False)))
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.error = label("", "Error", wrap=True)
+        lay.addWidget(self.error)
+        foot = QHBoxLayout()
+        foot.addStretch(1)
+        foot.addWidget(button("Cancelar", None, self.reject))
+        self.ok_btn = button("Salvar", "primary", self._save)
+        foot.addWidget(self.ok_btn)
+        lay.addLayout(foot)
+
+    def _mark(self, on: bool) -> None:
+        for i in range(self.list.count()):
+            self.list.item(i).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+
+    def _save(self) -> None:
+        from copy import deepcopy as _dc
+
+        default_id = next((pid for pid, p in self.ctx.topo.profiles if pid != self.profile_id), None)
+        changes = []
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            m = self.ctx.topo.master(it.data(Qt.ItemDataRole.UserRole))
+            want = it.checkState() == Qt.CheckState.Checked
+            if m is None:
+                continue
+            if want and m.profile_id != self.profile_id:
+                mm = _dc(m)
+                mm.profile_id = self.profile_id
+                changes.append(mm)
+            elif not want and m.profile_id == self.profile_id:
+                if default_id is None:
+                    self.error.setText(f"\"{m.name}\" precisa de outro perfil: crie (Duplicar) antes de desmarcar.")
+                    return
+                mm = _dc(m)
+                mm.profile_id = default_id
+                changes.append(mm)
+        if not changes:
+            self.accept()
+            return
+        self.ok_btn.setEnabled(False)
+
+        def work():
+            for mm in changes:
+                self.ctx.repo.save_master(mm)
+            return len(changes)
+
+        def done(n):
+            self.ctx.notify.emit(f"{n} master(s) atualizado(s).", "success")
+            self.accept()
+
+        def fail(exc):
+            self.ok_btn.setEnabled(True)
+            self.error.setText(error_text(exc))
+
+        run_bg(work, on_ok=done, on_err=fail)

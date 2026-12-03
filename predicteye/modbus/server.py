@@ -44,6 +44,7 @@ class ModbusServer:
         self.response_delay = 0.0                 # atraso artificial (s)
         self.gateway_exceptions = False           # unit ausente → exceção 11 (só TCP)
         self.max_read_registers = 125             # aparelhos simples aceitam menos por pedido (→ exceção 3)
+        self.unsupported_functions: set[int] = set()  # ex.: {1, 2, 5}: módulo sem coils (→ exceção 1)
         self.max_connections = max_connections
         self.on_write: WriteHook | None = None
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -205,6 +206,8 @@ class ModbusServer:
         def exc(code: int) -> bytes:
             return bytes([func | 0x80, code])
 
+        if func in self.unsupported_functions:
+            return exc(1)
         with mem.lock:
             if func in (1, 2, 3, 4):
                 address, count = struct.unpack(">HH", pdu[1:5])

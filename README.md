@@ -32,7 +32,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.4.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.5.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -52,8 +52,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.4.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.4.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.5.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.5.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -92,6 +92,25 @@ de medição. Com as duas medidas, elas precisam concordar.
 **Confirmação dos comandos:** depois de ligar ou desligar, o app lê o relé de volta. Se essa leitura
 não confirmar, ele confere pelo consumo antes de dar o comando como falho ("Desligado — confirmado pelo
 consumo"). Se nem o relé nem o consumo confirmarem, o comando aparece como **falha**, nunca como sucesso.
+
+**Fazer o comando funcionar (teste guiado):** em *Diagnóstico → passo 5*, preencha a função, o endereço
+e os valores do comando. Se o módulo tiver **trava de escrita** (write lock), marque "destravar a escrita"
+com o endereço e o valor que destravam. Esses módulos respondem OK ao comando, mas ignoram tudo enquanto a
+trava está fechada. O botão "Preencher" monta o modelo comum *destravar no endereço 0 (=1) + liga/desliga
+no endereço 1 (1 liga, 0 desliga)*; confira com o manual do módulo. Ao enviar, o app guarda antes os
+valores atuais desses endereços e pergunta se o equipamento obedeceu:
+- **Não → Desfazer** devolve os valores originais (inclusive a trava);
+- **Sim → Salvar no perfil**: o Monitoramento e os agendamentos passam a usar esse comando. Quando o
+  comando é por registrador (função 06), o próprio registrador vira a leitura do estado do relé.
+
+**Um perfil por tipo de módulo:** a linha 13 (master + slaves) e as linhas de módulo único têm mapas
+diferentes. Use *Cadastro → Perfis → "Usar em vários masters…"* para escolher, de uma vez, quais masters
+usam cada perfil. O "Descobrir mapa" cria, por padrão, um perfil novo só para o master testado, com a
+opção de marcar outros masters iguais.
+
+**Uma medida que o módulo recusa não apaga as outras:** se um endereço do perfil não existir no módulo,
+só aquela medida fica de fora (aviso no log e no painel do equipamento). Antes, ela derrubava todas as
+leituras do ciclo, inclusive a temperatura.
 
 **A coleta nunca liga nem desliga nada:** ela só lê. Os equipamentos só são acionados por um clique
 (com quem fez registrado em Eventos), por um agendamento seu, ou pelo assistente "Descobrir mapa" quando

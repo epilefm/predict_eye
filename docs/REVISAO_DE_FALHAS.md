@@ -146,6 +146,23 @@ Rode todos com `python -m pytest`.
 | Banco fora do ar | O indicador "Consumo hoje" mostra "Banco indisponível agora". O resto da tela continua ao vivo. | `MonitorPage._refresh_slow_kpis` |
 | Consumo: escolher período com menos cliques | Atalhos de um clique (Hoje, Ontem, 7 dias, Este mês, Este ano), sincronizados com a lista completa. | `test_design::test_consumption_quick_periods_sync_with_list` |
 
+## Liga/desliga no módulo real e perfis (1.5.0)
+
+Casos vistos na fábrica em 03/12/2026 (SMD-14, módulo único, RTU sobre TCP; linha 13 com 23 slaves).
+
+| Situação | Comportamento | Teste |
+|---|---|---|
+| Comando "aceito" (o módulo responde OK), mas a máquina não desliga | Módulos com **trava de escrita** ignoram o comando enquanto ela está fechada. O comando agora pode destravar antes (função 06, endereço e valor configuráveis). | `test_relay_command::test_without_unlock_the_command_is_acked_but_ignored_and_with_unlock_it_works` |
+| Descobrir o comando certo sem arriscar o módulo | Teste guiado no passo 5: guarda os valores atuais, envia, pergunta "obedeceu?". **Não** → devolve os valores originais (comando e trava). **Sim** → salva no perfil, e o motor passa a ligar/desligar com o comando salvo. | `test_relay_command::test_guided_test_undo_then_save_and_engine_uses_the_command` |
+| Módulo sem coils (função 01 recusada) com o "estado do relé" configurado na 01 | **Defeito corrigido:** a confirmação do comando falhava e o comando era dado como falho. Agora o comando aceito sem como confirmar fica "sem leitura de confirmação". | `test_relay_command::test_module_without_coils_does_not_fail_the_command_or_the_readings` |
+| Um endereço do perfil recusado pelo módulo derrubava o ciclo inteiro (temperatura some) | **Defeito corrigido:** cada bloco é lido à parte, e só a medida recusada fica de fora, com aviso no log e no painel. | idem |
+| Mapa do SMD-14 aplicado ao perfil usado também pela linha 13 (655 W em todos os cartões, temperatura 0,0) | O "Descobrir mapa" cria, por padrão, um perfil novo para o master testado. Atualizar o perfil compartilhado só com escolha explícita e aviso. "Usar em vários masters…" atribui um perfil a vários masters de uma vez. | `test_discovery_ui::test_wizard_default_creates_new_profile_for_this_and_chosen_masters`, `test_relay_command::test_assign_profile_to_many_masters` |
+| Reconhecimento enganado por lixo esporádico (o mesmo 4 e 600 em 3 de 121 leituras viraram "corrente" e "potência") | Corrente e potência precisam aparecer na maioria das leituras, o par precisa de amostras suficientes e a variação é medida nas mesmas leituras. | `test_discovery::test_real_single_module_readings_are_not_misread` (com as leituras reais) |
+| "Tensão" num byte de configuração (25344 ↔ 25600 = 99 ↔ 100) | Registrador em que só o byte alto muda não é tensão. Uma tensão constante o teste inteiro também não (é configuração). | idem |
+| "Fator de potência" na cópia da temperatura (FC04 131 = FC04 6) | O módulo repete os endereços a partir do 125. Cópias de um registrador já usado são ignoradas, e a temperatura que o mapa já lia certo é reservada antes de procurar a tensão (355 = 35,5 °C também "parece" 355 V). | idem |
+| Pico esporádico enorme fazia um registrador "cair a zero ao desligar" | A regra de queda usa o valor típico ligado (percentil 75), não a média. | idem |
+| Conferência do mapa: "o endereço 48 não existe" só porque a primeira rodada falhou | Rodadas que falharam são puladas; "não existe" só quando nenhuma rodada leu o endereço. | idem |
+
 ## O que NÃO foi possível testar aqui
 
 - **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido. A descoberta

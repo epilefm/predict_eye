@@ -193,17 +193,18 @@ class DiagnosticsPage(QWidget):
         l3.addWidget(self.out3)
         root.addWidget(s3)
 
-        # -- 4. relé -----------------------------------------------------------
-        s4, l4 = _step(5, "Testar o comando do relé",
-                       "Envia um comando de liga/desliga direto para um endereço. ATENÇÃO: isto aciona o "
-                       "equipamento de verdade. Use com o equipamento em condição segura.")
+        # -- 5. relé (teste guiado) ---------------------------------------------
+        s4, l4 = _step(5, "Testar o liga/desliga (teste guiado)",
+                       "Envia o comando de verdade e pergunta se o equipamento obedeceu. Antes de gravar, o app "
+                       "guarda os valores atuais dos endereços; se não funcionar, \"Desfazer\" devolve tudo como "
+                       "estava. Use com o equipamento em condição segura. Funcionou? Um clique salva no perfil.")
         row = QHBoxLayout()
         self.w_unit = QSpinBox()
         self.w_unit.setRange(0, 247)
         self.w_unit.setValue(1)
         self.w_fc = QComboBox()
-        self.w_fc.addItem("05 · Coil", 5)
         self.w_fc.addItem("06 · Registrador", 6)
+        self.w_fc.addItem("05 · Coil", 5)
         self.w_addr = QSpinBox()
         self.w_addr.setRange(0, 65535)
         self.w_on = QSpinBox()
@@ -211,17 +212,62 @@ class DiagnosticsPage(QWidget):
         self.w_on.setValue(1)
         self.w_off = QSpinBox()
         self.w_off.setRange(0, 65535)
-        for t, w in (("Slave", self.w_unit), ("Função", self.w_fc), ("Endereço", self.w_addr),
-                     ("Valor ON (fc 06)", self.w_on), ("Valor OFF (fc 06)", self.w_off)):
-            row.addWidget(Field(t, w))
-        self.b_on = button("Enviar LIGAR", "on", lambda: self._write(True))
-        self.b_off = button("Enviar DESLIGAR", "danger", lambda: self._write(False))
-        row.addWidget(self.b_on, 0, Qt.AlignmentFlag.AlignBottom)
-        row.addWidget(self.b_off, 0, Qt.AlignmentFlag.AlignBottom)
+        for t_, w in (("Slave", self.w_unit), ("Função do comando", self.w_fc), ("Endereço do comando", self.w_addr),
+                      ("Valor que LIGA", self.w_on), ("Valor que DESLIGA", self.w_off)):
+            row.addWidget(Field(t_, w))
         row.addStretch(1)
         l4.addLayout(row)
+        urow = QHBoxLayout()
+        urow.setSpacing(10)
+        self.w_unlock = QCheckBox("Antes do comando, destravar a escrita: gravar")
+        self.w_unlock_val = QSpinBox()
+        self.w_unlock_val.setRange(0, 65535)
+        self.w_unlock_val.setValue(1)
+        self.w_unlock_addr = QSpinBox()
+        self.w_unlock_addr.setRange(0, 65535)
+        urow.addWidget(self.w_unlock)
+        urow.addWidget(self.w_unlock_val)
+        urow.addWidget(label("no endereço", "FieldLabel"))
+        urow.addWidget(self.w_unlock_addr)
+        urow.addWidget(label("(função 06)", "Muted"))
+        urow.addStretch(1)
+        l4.addLayout(urow)
+        l4.addWidget(label("Controladores com \"trava de escrita\" (write lock) ignoram o comando se ela estiver "
+                           "fechada: o módulo responde OK, mas nada acontece.", "Muted", wrap=True))
+        prow = QHBoxLayout()
+        prow.addWidget(button("Preencher: destravar no endereço 0 (=1) e liga/desliga no endereço 1 (1 liga, 0 "
+                              "desliga)", None, self._preset_lock_runstop,
+                              "Modelo comum em controladores coreanos (write lock + RUN/STOP). Confira com o "
+                              "manual do módulo."))
+        prow.addStretch(1)
+        self.b_off = button("Enviar DESLIGAR", "danger", lambda: self._write(False), icon_name="power")
+        self.b_on = button("Enviar LIGAR", "on", lambda: self._write(True), icon_name="power")
+        prow.addWidget(self.b_off)
+        prow.addWidget(self.b_on)
+        l4.addLayout(prow)
         self.out4 = label("", "Help", wrap=True)
         l4.addWidget(self.out4)
+        self.ask = QWidget()
+        al = QHBoxLayout(self.ask)
+        al.setContentsMargins(0, 0, 0, 0)
+        self.ask_text = label("", "SectionTitle", wrap=True)
+        al.addWidget(self.ask_text, 1)
+        self.b_yes = button("Sim, obedeceu", "on", self._worked, icon_name="check")
+        self.b_no = button("Não — desfazer", None, self._undo, icon_name="refresh")
+        al.addWidget(self.b_yes)
+        al.addWidget(self.b_no)
+        self.ask.hide()
+        l4.addWidget(self.ask)
+        self.save_row = QWidget()
+        sl = QHBoxLayout(self.save_row)
+        sl.setContentsMargins(0, 0, 0, 0)
+        self.save_text = label("", "Help", wrap=True)
+        sl.addWidget(self.save_text, 1)
+        self.b_save_cmd = button("Salvar este comando no perfil", "primary", self._save_command)
+        sl.addWidget(self.b_save_cmd)
+        self.save_row.hide()
+        l4.addWidget(self.save_row)
+        self._last_test: dict | None = None
         root.addWidget(s4)
 
         # -- ezTCP -----------------------------------------------------------
@@ -280,6 +326,9 @@ class DiagnosticsPage(QWidget):
                 self.w_addr.setValue(relay.address)
                 self.w_on.setValue(relay.on_value)
                 self.w_off.setValue(relay.off_value)
+                self.w_unlock.setChecked(relay.unlock_enabled)
+                self.w_unlock_addr.setValue(relay.unlock_address)
+                self.w_unlock_val.setValue(relay.unlock_value)
         self.pause.blockSignals(True)
         self.pause.setChecked(m is not None and self._paused_master == m.id)
         self.pause.blockSignals(False)
@@ -469,6 +518,28 @@ class DiagnosticsPage(QWidget):
 
     # -- 4 ------------------------------------------------------------------
 
+    def _preset_lock_runstop(self) -> None:
+        self.w_fc.setCurrentIndex(self.w_fc.findData(6))
+        self.w_addr.setValue(1)
+        self.w_on.setValue(1)
+        self.w_off.setValue(0)
+        self.w_unlock.setChecked(True)
+        self.w_unlock_addr.setValue(0)
+        self.w_unlock_val.setValue(1)
+        self.out4.setText("Preenchido. Confira o slave e envie DESLIGAR com o equipamento em condição segura.")
+
+    def _plan_text(self, on: bool) -> str:
+        fc, addr = self.w_fc.currentData(), self.w_addr.value()
+        value = self.w_on.value() if on else self.w_off.value()
+        steps = []
+        if self.w_unlock.isChecked():
+            steps.append(f"gravar {self.w_unlock_val.value()} no endereço {self.w_unlock_addr.value()} (destravar)")
+        if fc == 5:
+            steps.append(f"coil {addr} = {'LIGADO' if on else 'DESLIGADO'} (função 05)")
+        else:
+            steps.append(f"gravar {value} no endereço {addr} (função 06)")
+        return "; depois ".join(steps)
+
     def _write(self, on: bool) -> None:
         t = self._target()
         if not t:
@@ -476,20 +547,155 @@ class DiagnosticsPage(QWidget):
         host, port, framing = t
         unit, fc, addr = self.w_unit.value(), self.w_fc.currentData(), self.w_addr.value()
         verb = "LIGAR" if on else "DESLIGAR"
-        if not confirm(self, f"Enviar {verb}", f"Isto vai {verb.lower()} de verdade o que estiver no slave {unit} "
-                                               f"de {host}. Continuar?", f"Enviar {verb}", danger=True):
+        unlock = self.w_unlock.isChecked()
+        u_addr, u_val = self.w_unlock_addr.value(), self.w_unlock_val.value()
+        if unlock and fc == 6 and u_addr == addr:
+            self.out4.setText("✖ O endereço de destravar tem de ser diferente do endereço do comando.")
+            return
+        if not confirm(self, f"Enviar {verb}",
+                       f"Isto vai {verb.lower()} DE VERDADE o equipamento do slave {unit} em {host}.\n\n"
+                       f"Sequência: {self._plan_text(on)}.\n\nOs valores atuais desses endereços são guardados "
+                       "antes, para poder desfazer. Continuar?", f"Enviar {verb}", danger=True):
             return
         value = self.w_on.value() if on else self.w_off.value()
+        regs = ([u_addr] if unlock else []) + ([addr] if fc == 6 else [])
+        m = self.ctx.topo.master(self.master.currentData())
+        paused_here = False
+        if m and self.ctx.local and self.ctx.engine and self._paused_master != m.id:
+            self.ctx.engine.pause_master(m.id, True)   # o módulo aceita uma conexão por vez
+            paused_here = True
 
         def work():
+            import time as _t
+
+            if paused_here:
+                _t.sleep(0.6)
             with ModbusClient(host, port, framing=framing, timeout=1.5) as c:
+                backup = {}
+                for a in regs:
+                    try:
+                        backup[a] = int(c.read(3, unit, a, 1)[0])
+                    except Exception:  # noqa: BLE001 - endereço que não se lê: só não dá para desfazer
+                        backup[a] = None
+                if unlock:
+                    c.write_register(unit, u_addr, u_val)
+                    _t.sleep(0.05)
                 if fc == 5:
                     c.write_coil(unit, addr, on)
                 else:
                     c.write_register(unit, addr, value)
-            return True
+                _t.sleep(0.3)
+                after = {}
+                for a in regs:
+                    try:
+                        after[a] = int(c.read(3, unit, a, 1)[0])
+                    except Exception:  # noqa: BLE001
+                        after[a] = None
+            return backup, after
+
+        def resume():
+            if paused_here and m and self.ctx.engine:
+                self.ctx.engine.pause_master(m.id, False)
+
+        def done(res):
+            resume()
+            backup, after = res
+            self._last_test = dict(host=host, port=port, framing=framing, unit=unit, fc=fc, addr=addr, on=on,
+                                   on_value=self.w_on.value(), off_value=self.w_off.value(), unlock=unlock,
+                                   u_addr=u_addr, u_val=u_val, backup=backup, master_id=m.id if m else None)
+            fmt = lambda d: ", ".join(f"end. {a} = {'?' if v is None else v}" for a, v in d.items())  # noqa: E731
+            self.out4.setText(f"✔ Comando {verb} aceito pelo módulo."
+                              + (f" Antes: {fmt(backup)}. Agora: {fmt(after)}." if regs else ""))
+            self.ask_text.setText(f"Olhe o equipamento: ele {'LIGOU' if on else 'DESLIGOU'} de verdade?")
+            self.ask.show()
+            self.save_row.hide()
+
+        def fail(exc):
+            resume()
+            self.out4.setText("✖ " + error_text(exc) + (" — o módulo recusou: confira a função e o endereço."
+                                                       if "Exceção Modbus" in str(exc) else ""))
 
         self.out4.setText("Enviando…")
-        run_bg(work, on_ok=lambda _: self.out4.setText(f"✔ Comando {verb} aceito pelo módulo. Confira o equipamento "
-                                                       "e o estado no leitor de registradores."),
-               on_err=lambda e: self.out4.setText("✖ " + error_text(e)))
+        self.ask.hide()
+        self.save_row.hide()
+        run_bg(work, on_ok=done, on_err=fail)
+
+    def _worked(self) -> None:
+        self.ask.hide()
+        lt = self._last_test
+        if not lt:
+            return
+        m = self.ctx.topo.master(lt["master_id"])
+        if not m:
+            self.out4.setText("✔ Anotado. Para salvar no cadastro, escolha um master cadastrado lá em cima e repita.")
+            return
+        prof = self.ctx.topo.profile(m.profile_id)
+        used = sum(1 for x in self.ctx.topo.masters if x.profile_id == m.profile_id)
+        self.save_text.setText(f"Funcionou. Salve para o app usar este comando no Monitoramento e nos agendamentos: "
+                               f"perfil \"{prof.name if prof else '?'}\" ({used} master(s) usam).")
+        self.save_row.show()
+
+    def _undo(self) -> None:
+        self.ask.hide()
+        lt = self._last_test
+        if not lt:
+            return
+        restore = {a: v for a, v in lt["backup"].items() if v is not None}
+        if not restore:
+            self.out4.setText("Nada para desfazer: os valores anteriores não puderam ser lidos (ou o comando foi por "
+                              "coil). Se precisar, envie o comando oposto.")
+            return
+        order = sorted(restore, key=lambda a: a == lt["u_addr"])   # o comando volta antes da trava
+
+        def work():
+            with ModbusClient(lt["host"], lt["port"], framing=lt["framing"], timeout=1.5) as c:
+                for a in order:
+                    c.write_register(lt["unit"], a, restore[a])
+            return True
+
+        run_bg(work, on_ok=lambda _: self.out4.setText(
+            "↩ Valores originais devolvidos: " + ", ".join(f"end. {a} = {restore[a]}" for a in order)
+            + ". Tente outro endereço ou função."),
+            on_err=lambda e: self.out4.setText("✖ Não foi possível desfazer: " + error_text(e)))
+
+    def _save_command(self) -> None:
+        lt = self._last_test
+        m = self.ctx.topo.master(lt["master_id"]) if lt else None
+        if not lt or not m:
+            return
+        import copy as _copy
+
+        from ...device.profile import Point, RelayWrite
+
+        prof = _copy.deepcopy(self.ctx.topo.profile(m.profile_id))
+        if prof is None:
+            return
+        prof.relay = RelayWrite(fc=lt["fc"], address=lt["addr"], on_value=lt["on_value"], off_value=lt["off_value"],
+                                enabled=True, unlock_enabled=lt["unlock"], unlock_address=lt["u_addr"],
+                                unlock_value=lt["u_val"])
+        rs = prof.points.get("relay_state")
+        if lt["fc"] == 6 and lt["off_value"] == 0 and lt["on_value"] != 0:
+            # o próprio registrador do comando mostra o estado (0 = desligado)
+            prof.points["relay_state"] = Point(fc=3, address=lt["addr"], type="uint16")
+        elif rs is not None and rs.fc in (1, 2):
+            rs.enabled = False   # este módulo não tem coils: a leitura falharia
+        used = [x.name for x in self.ctx.topo.masters if x.profile_id == m.profile_id]
+        if len(used) > 1 and not confirm(self, "Salvar no perfil",
+                                         f"O perfil \"{prof.name}\" é usado por {len(used)} masters "
+                                         f"({', '.join(used[:6])}{'…' if len(used) > 6 else ''}). Todos passam a "
+                                         "usar este comando. Continuar?", "Salvar"):
+            return
+        self.b_save_cmd.setEnabled(False)
+
+        def done(_):
+            self.b_save_cmd.setEnabled(True)
+            self.save_row.hide()
+            self.ctx.reload_topology()
+            self.ctx.notify.emit("Comando de liga/desliga salvo no perfil.", "success")
+            self.out4.setText("✔ Salvo. O Monitoramento e os agendamentos já usam este comando.")
+
+        def fail(exc):
+            self.b_save_cmd.setEnabled(True)
+            self.out4.setText("✖ " + error_text(exc))
+
+        run_bg(self.ctx.repo.save_profile, m.profile_id, prof, on_ok=done, on_err=fail)

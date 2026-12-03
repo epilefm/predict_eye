@@ -551,10 +551,24 @@ class _View:
         self.s_off = _stats(self.off)
         # "caiu ao desligar": a maioria das leituras desligado ficou perto de zero. Tolera uma
         # leitura atrasada (o módulo pode levar um instante para atualizar a medida).
+        nz = [x for x in self.on if x]
+        self.present = len(nz) / len(self.on) if self.on else 0.0     # fração das leituras ligado ≠ 0
+        self.distinct_nz = len(set(nz))
+        # Medida de verdade aparece na maioria das leituras e varia. Lixo esporádico (o mesmo número
+        # aparecendo em 3 de 121 leituras) não é medida.
+        self.steady = self.present >= 0.6 or (self.present >= 0.3 and self.distinct_nz >= 3 and len(nz) >= 5)
+        # Byte de configuração: só o byte alto muda e o baixo fica fixo (ex.: 25344 ↔ 25600 = 99 ↔ 100).
+        self.byte_packed = False
+        if self.typ in ("uint16", "int16") and self.on and len(set(self.on)) > 1:
+            ints = [int(x) & 0xFFFF for x in self.on]
+            self.byte_packed = len({v & 0xFF for v in ints}) == 1
+        # valor típico ligado: percentil 75 (ignora picos esporádicos e aceita carga que liga/desliga sozinha)
+        self.typical_on = sorted(self.on)[int(0.75 * (len(self.on) - 1))] if self.on else 0.0
         self.dropped = False
-        if self.s_on and self.s_off and self.s_on.mean > 0 and len(self.off) >= 2:
-            low = sum(1 for x in self.off if abs(x) <= 0.1 * self.s_on.mean)
-            self.dropped = low / len(self.off) >= 0.7 and abs(self.off[-1]) <= 0.1 * self.s_on.mean
+        if self.s_on and self.s_off and self.typical_on > 0 and len(self.off) >= 2:
+            lim = 0.1 * self.typical_on
+            low = sum(1 for x in self.off if abs(x) <= lim)
+            self.dropped = low / len(self.off) >= 0.7 and abs(self.off[-1]) <= lim
 
     @property
     def regs(self) -> tuple[int, ...]:
@@ -620,6 +634,17 @@ def _build_views(capture: Capture) -> list[_View]:
     return views
 
 
+def _alias_of(v: _View, taken: list[_View]) -> bool:
+    """Mesmos números de um registrador já usado (cópia/espelho em outro endereço). Compara só as
+    rodadas lidas nos dois (cada faixa pode falhar em momentos diferentes)."""
+    mine = {ts: x for ts, x, _ in v.timeline}
+    for t in taken:
+        common = [(mine[ts], x) for ts, x, _ in t.timeline if ts in mine]
+        if len(common) >= 5 and sum(a == b for a, b in common) >= 0.9 * len(common):
+            return True
+    return False
+
+
 def _point(view: _View, scale: float, **kw) -> Point:
     return Point(fc=view.fc, address=view.address, type=view.typ, scale=scale, word_order=view.order, **kw)
 
@@ -642,8 +667,10 @@ def _voltage_candidates(views: list[_View]) -> list[tuple[float, _View, float, s
     out = []
     for v in views:
         # caiu a zero ao desligar: comporta-se como corrente/potência, não como tensão de rede
-        if not v.s_on or v.typ == "uint32" or v.s_on.mean <= 0 or v.dropped:
+        if not v.s_on or v.typ == "uint32" or v.s_on.mean <= 0 or v.dropped or v.byte_packed or v.present < 0.9:
             continue
+        if not v.s_on.changes:
+            continue   # parado o teste inteiro: valor de configuração, não tensão medida
         for s in v.scales("voltage"):
             vals = [x * s for x in v.on]
             inside = sum(1 for x in vals if 85 <= x <= 265 or 340 <= x <= 460) / len(vals)
@@ -682,6 +709,8 @@ def _load_views(views: list[_View]) -> list[_View]:
     for v in views:
         if not v.s_on or v.s_on.mean <= 0 or v.wide_zero or v.typ == "int16":
             continue
+        if not v.steady or v.byte_packed:
+            continue   # lixo esporádico ou byte de configuração
         if v.s_on.changes == 0 and not v.dropped:
             continue  # constante e não reagiu ao desligar: sem evidência
         if v.s_off and not v.dropped and v.s_off.mean >= 0.5 * v.s_on.mean and v.s_on.changes == 0:
@@ -693,12 +722,15 @@ def _load_views(views: list[_View]) -> list[_View]:
 
 def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: float):
     best = None
+    n_on = max((len(v.on) for v in loads), default=0)
+    min_samples = max(3, math.ceil(0.25 * n_on))
     for I in loads:
         for P in loads:
             if P is I or _overlap(I, P):
                 continue
             ratios = []
             raw_ratio = []
+            iv, pv = [], []
             for t, i in I.on_by_t.items():
                 p = P.on_by_t.get(t)
                 if p is None or i <= 0 or p <= 0:
@@ -706,7 +738,9 @@ def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: fl
                 v = v_ref.get(t, nominal) if v_ref else nominal
                 ratios.append(p / (v * i))
                 raw_ratio.append(p / i)
-            if len(ratios) < 3:
+                iv.append(i)
+                pv.append(p)
+            if len(ratios) < min_samples:
                 continue
             if all(abs(r - 1.0) < 1e-12 for r in raw_ratio):
                 continue  # a mesma medida repetida em dois endereços
@@ -718,7 +752,8 @@ def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: fl
             if not both_drop:
                 # Sem a prova do desligamento, corrente e potência precisam MUDAR JUNTAS: a razão entre
                 # elas tem de ser bem mais estável que cada uma (uma temperatura quase parada não passa).
-                spread = max(I.s_on.cv, P.s_on.cv)
+                # A variação é medida nas MESMAS leituras da razão (zeros esporádicos não contam).
+                spread = max(statistics.pstdev(iv) / statistics.fmean(iv), statistics.pstdev(pv) / statistics.fmean(pv))
                 if not (I.s_on.changes and P.s_on.changes) or spread < 0.01 or cv > 0.5 * spread:
                     continue
             opts = []
@@ -750,7 +785,7 @@ def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: fl
 def _energy_candidates(views: list[_View], taken: list[_View], power_w: float | None, off_effective: bool | None):
     out = []
     for v in views:
-        if v.typ == "int16" or any(_overlap(v, t) for t in taken):
+        if v.typ == "int16" or any(_overlap(v, t) for t in taken) or _alias_of(v, taken):
             continue
         tl = v.timeline
         if len(tl) < 3:
@@ -798,7 +833,9 @@ def _energy_candidates(views: list[_View], taken: list[_View], power_w: float | 
 def _temperature_candidates(views: list[_View], taken: list[_View], current: Point | None, slave_off: int):
     out = []
     for v in views:
-        if not v.s_on or v.typ == "uint32" or any(_overlap(v, t) for t in taken):
+        if not v.s_on or v.typ == "uint32" or any(_overlap(v, t) for t in taken) or v.byte_packed:
+            continue
+        if v.present < 0.9 or _alias_of(v, taken):
             continue
         for s in v.scales("temperature"):
             vals = [x * s for x in v.on]
@@ -875,7 +912,7 @@ def _series_for_point(capture: Capture, p: Point, slave_off: int, phase: str) ->
         vals = s.values.get(p.fc, {})
         regs = [vals.get(addr + i) for i in range(n)]
         if any(r is None for r in regs):
-            return None if not out else out
+            continue   # aquela rodada falhou; não quer dizer que o endereço não existe
         if p.fc in BIT_FCS:
             out.append(float(bool(regs[0])))
         else:
@@ -896,7 +933,7 @@ def _check_current_profile(capture: Capture, profile: Profile, load_seen: bool,
             continue
         name = MEASUREMENTS[key][0]
         ser = _series_for_point(capture, p, off, "on")
-        if ser is None:
+        if not ser:
             checks[key] = PointCheck(key, "sem dados", f"{name}: o endereço {p.address} (função {p.fc:02d}) não "
                                                        "existe neste módulo.")
             continue
@@ -962,13 +999,26 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
     if len(capture.phase("on")) < 2:
         raise DiscoveryError("Poucas leituras com o equipamento ligado para analisar.")
 
+    # A temperatura que o mapa atual já lê com valor plausível fica reservada antes de tudo:
+    # 355 (35,5 °C) também "parece" uma tensão de 355 V.
+    reserved: list[_View] = []
+    cur_t = profile.points.get("temperature")
+    if cur_t and cur_t.enabled and cur_t.fc in REG_FCS:
+        for v in views:
+            same_type = cur_t.type == v.typ or {cur_t.type, v.typ} <= {"int16", "uint16"}
+            if (v.fc == cur_t.fc and v.address == cur_t.address + slave_off and same_type and v.on
+                    and v.present >= 0.9 and all(5 <= x * (cur_t.scale or 1) <= 130 for x in v.on)):
+                reserved.append(v)
+                break
+    views_free = [v for v in views if not any(_overlap(v, r) for r in reserved) and not _alias_of(v, reserved)]
+
     # tensão de referência (a melhor candidata), usada para casar corrente × potência
-    v_cands = _voltage_candidates(views)
+    v_cands = _voltage_candidates(views_free)
     v_best = v_cands[0] if v_cands else None
     v_ref = {t: x * v_best[2] for t, x in v_best[1].on_by_t.items()} if v_best else None
     nominal = statistics.fmean(v_ref.values()) if v_ref else 220.0
 
-    loads = _load_views([v for v in views if not (v_best and _overlap(v, v_best[1]))])
+    loads = _load_views([v for v in views_free if not (v_best and _overlap(v, v_best[1]))])
     pair = _find_pair(loads, v_ref, nominal)
     load_seen = bool(pair) or any(v.dropped for v in loads)
     off_effective: bool | None = None
@@ -1015,7 +1065,7 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
         volts = sug["voltage"].value() if "voltage" in sug else 220.0
         power_mean_w = (c.value() or 0) * (volts or 220.0)
 
-    e_cands = _energy_candidates(views, taken, power_mean_w, off_effective)
+    e_cands = _energy_candidates(views_free, taken, power_mean_w, off_effective)
     if e_cands:
         score, ev, es, steps, dist, rate = e_cands[0]
         if es is None:
@@ -1039,8 +1089,7 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
         messages.append("Nenhum contador de energia mudou durante o teste (ele pode ter pouca resolução). Sem "
                         "problema: o consumo é calculado pela potência. Para procurar o contador, rode a leitura longa.")
 
-    cur_t = profile.points.get("temperature")
-    t_cands = _temperature_candidates(views, taken, cur_t, slave_off)
+    t_cands = _temperature_candidates(reserved or views_free, taken, cur_t, slave_off)
     if t_cands:
         score, tv, ts, same, mean = t_cands[0]
         conf = "alta" if same else ("média" if tv.s_on.changes else "baixa")
@@ -1055,12 +1104,14 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
                                         list(tv.scales("temperature")))
         taken.append(tv)
 
-    if all(k in sug for k in ("current", "power")) and "voltage" in sug:
+    if all(k in sug for k in ("current", "power")) and "voltage" in sug and sug["power"].confidence == "alta":
         i, p, v = sug["current"].value(), sug["power"].value(), sug["voltage"].value()
         if i and v:
             pf_calc = p / (v * i)
             for vw in views:
                 if not vw.s_on or vw.typ in ("uint32", "int16") or any(_overlap(vw, t) for t in taken):
+                    continue
+                if vw.present < 0.9 or vw.byte_packed or _alias_of(vw, taken):
                     continue
                 for s in vw.scales("power_factor"):
                     vals = [x * s for x in vw.on]

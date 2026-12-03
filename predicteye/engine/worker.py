@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable
 
-from ..device.profile import Profile
+from ..device.profile import MEASUREMENTS, Profile
 from ..device.reader import RelayVerifyError, read_slave, write_relay
 from ..modbus.client import (
     ModbusClient,
@@ -62,6 +62,7 @@ class _EqRuntime:
     online: bool | None = None
     next_try: float = 0.0
     error: str = ""
+    unreadable: tuple = ()      # medidas cujo endereço o módulo recusa (avisado uma vez no log)
 
 
 Sink = Callable[[str, int, dict], None]
@@ -310,6 +311,12 @@ class MasterWorker(threading.Thread):
             self._mark_failure(rt, str(exc))
             return "error"
         sample["ts"] = datetime.now()
+        bad = tuple(sample.get("_unreadable", ()))
+        if bad and bad != rt.unreadable:
+            log.warning("%s (slave %s): o módulo recusou o endereço de %s; as outras medidas seguem normais. "
+                        "Confira o perfil.", rt.eq.name, rt.eq.slave_no,
+                        ", ".join(MEASUREMENTS.get(k, (k,))[0].lower() for k in bad))
+        rt.unreadable = bad
         self._mark_online(rt)
         self.sink("sample", rt.eq.id, sample)
         return "ok"

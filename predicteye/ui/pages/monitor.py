@@ -518,6 +518,13 @@ class DetailPanel(QFrame):
         if st.get("alarms"):
             names = {"temp": "Temperatura acima do limite", "current": "Corrente acima do limite"}
             err = " · ".join(names.get(a, a) for a in st["alarms"]) + (f"\n{err}" if err else "")
+        if st.get("unreadable"):
+            from ...device.profile import MEASUREMENTS
+
+            names = ", ".join(MEASUREMENTS.get(k, (k,))[0]
+                              for k in st["unreadable"])
+            err = (f"O módulo recusou o endereço de: {names}. As outras medidas seguem normais; confira o "
+                   "perfil." + (f"\n{err}" if err else ""))
         if st.get("relay_mismatch"):
             err = ("A leitura do relé diz DESLIGADO, mas o equipamento está consumindo: por isso ele aparece como "
                    "ligado. Confira o mapa em Diagnóstico → Descobrir mapa." + (f"\n{err}" if err else ""))

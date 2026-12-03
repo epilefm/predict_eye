@@ -54,6 +54,11 @@ class RelayWrite:
     on_value: int = 1      # para fc 6: valor que liga; para fc 5: 1 = coil ON liga
     off_value: int = 0
     enabled: bool = True
+    # Alguns controladores travam a escrita remota ("write lock"): antes de cada comando, o app
+    # grava o valor de destravar (função 06) neste endereço.
+    unlock_enabled: bool = False
+    unlock_address: int = 0
+    unlock_value: int = 1
 
 
 @dataclass
@@ -140,6 +145,11 @@ class Profile:
                 errors.append("Comando do relé: endereço fora da faixa.")
             if self.relay.fc == 6 and self.relay.on_value == self.relay.off_value:
                 errors.append("Comando do relé: valores de ligar e desligar precisam ser diferentes.")
+            if self.relay.unlock_enabled:
+                if not 0 <= self.relay.unlock_address <= 65535 or not 0 <= self.relay.unlock_value <= 65535:
+                    errors.append("Destravar a escrita: endereço e valor devem estar entre 0 e 65535.")
+                if self.relay.fc == 6 and self.relay.unlock_address == self.relay.address:
+                    errors.append("Destravar a escrita: use um endereço diferente do endereço do comando.")
         return errors
 
     # -- serialização ------------------------------------------------------

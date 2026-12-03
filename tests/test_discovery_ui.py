@@ -127,7 +127,9 @@ def test_wizard_finds_map_applies_it_and_power_shows_up(app, world):
     cur.scale.setCurrentIndex((cur.scale.currentIndex() + 1) % cur.scale.count())
     assert cur.on_item.text() != before
     cur.scale.setCurrentIndex(0)
-    # aplicar no perfil compartilhado (com cópia de segurança)
+    # o padrão é um perfil novo só para este master; aqui o teste escolhe atualizar o compartilhado
+    assert dlg.t_new.isChecked()
+    dlg.t_update.setChecked(True)
     dlg._apply()
     assert pump(app, lambda: dlg.applied, 10), dlg.apply_error.text()
     profiles = dict((p.name, p) for _, p in w["repo"].list_profiles())
@@ -206,3 +208,29 @@ def test_app_switch_off_unavailable_when_commands_blocked(app, world):
     assert not dlg.r_app.isEnabled() and dlg.r_manual.isChecked()
     assert "bloqueados" in dlg.r_app_help.text()
     dlg.close()
+
+
+def test_wizard_default_creates_new_profile_for_this_and_chosen_masters(app, world):
+    """Na fábrica, o mapa do SMD-14 foi gravado no perfil que a linha 13 também usava. Agora o padrão
+    é um perfil novo, e só os masters marcados passam a usá-lo."""
+    w = world
+    repo, ctx = w["repo"], w["ctx"]
+    other = repo.save_master(Master(name="Master Linha 06", host="127.0.0.1", port=w["sim"].port + 1,
+                                    profile_id=w["pid"], timeout_ms=300))
+    third = repo.save_master(Master(name="Master Linha 13", host="127.0.0.1", port=w["sim"].port + 2,
+                                    profile_id=w["pid"], timeout_ms=300))
+    ctx.reload_topology()
+    assert pump(app, lambda: ctx.topo.master(third) is not None, 10)
+    before = repo.get_profile(w["pid"]).to_json()
+    dlg = open_dialog(app, w, slave_no=1)
+    dlg._primary()
+    assert pump(app, lambda: dlg.stack.currentIndex() == 2, 40), dlg.prep_error.label.text()
+    dlg._others = {other}
+    dlg._apply()
+    assert pump(app, lambda: dlg.applied, 10), dlg.apply_error.text()
+    masters = {m.id: m for m in repo.list_masters()}
+    new_pid = masters[w["mid"]].profile_id
+    assert new_pid != w["pid"] and masters[other].profile_id == new_pid
+    assert masters[third].profile_id == w["pid"]                 # a "linha 13" não foi tocada
+    assert repo.get_profile(w["pid"]).to_json() == before
+    assert repo.get_profile(new_pid).points["power"].address == 30
