@@ -3,6 +3,12 @@
 Preferência: diferença do contador de energia do módulo (kWh acumulado),
 porque ele continua contando mesmo quando a rede cai. Se o contador zerar,
 der salto absurdo ou não existir, usa a integração da potência no tempo.
+
+Contador PARADO: se a potência mostra consumo (mais de `stuck_wh`) e o contador
+não sai do lugar, ele está errado (endereço do mapa que não é energia, módulo
+que não conta). O consumo passa a vir da potência, inclusive o que ficou para
+trás desde a última mudança do contador. Se ele voltar a andar, o salto não é
+somado (já foi contado pela potência) e ele volta a ser usado.
 """
 
 from __future__ import annotations
@@ -11,13 +17,17 @@ from datetime import datetime
 
 
 class EnergyTracker:
-    def __init__(self, max_gap_s: float = 120.0):
+    def __init__(self, max_gap_s: float = 120.0, stuck_wh: float = 250.0):
         self.max_gap_s = max_gap_s
+        self.stuck_wh = stuck_wh
         self.last_ts: datetime | None = None
         self.last_counter: float | None = None
         self.last_power: float | None = None
         self.resets = 0
         self.glitches = 0
+        self.counter_stuck = False
+        self.stuck_events = 0
+        self._wh_since_change = 0.0   # consumo pela potência desde a última mudança do contador
 
     def update(self, ts: datetime, power_w: float | None, counter_kwh: float | None) -> float:
         """Retorna os Wh consumidos desde a última leitura válida."""
@@ -31,15 +41,33 @@ class EnergyTracker:
                 diff_wh = (counter_kwh - self.last_counter) * 1000.0
                 # Limite físico: potência máxima observada (com folga) × tempo decorrido.
                 ref_w = max(power_w or 0.0, self.last_power or 0.0, 500.0)
-                plausible_max = ref_w * 5 * dt / 3600.0 + 50.0
-                if diff_wh < -0.5:
+                # Contador de pouca resolução (ex.: 0,1 kWh) anda em degraus: o degrau corresponde ao
+                # consumo acumulado desde a última vez que ele andou, não só ao desta leitura.
+                plausible_max = ref_w * 5 * dt / 3600.0 + 50.0 + 5 * (self._wh_since_change + integrated)
+                if self.counter_stuck:
+                    delta_wh = integrated
+                    if abs(diff_wh) > 1e-6:    # voltou a andar: o salto já foi contado pela potência
+                        self.counter_stuck = False
+                        self._wh_since_change = 0.0
+                elif diff_wh < -0.5:
                     self.resets += 1           # contador zerou / trocou o módulo
                     delta_wh = integrated
+                    self._wh_since_change = 0.0
                 elif diff_wh > plausible_max:
                     self.glitches += 1         # salto impossível: leitura corrompida
                     delta_wh = integrated
+                    self._wh_since_change = 0.0
                 else:
                     delta_wh = max(0.0, diff_wh)
+                    if diff_wh > 0:
+                        self._wh_since_change = 0.0
+                    else:
+                        self._wh_since_change += integrated
+                        if self._wh_since_change >= self.stuck_wh:
+                            self.counter_stuck = True
+                            self.stuck_events += 1
+                            delta_wh = self._wh_since_change  # credita o que ficou para trás
+                            self._wh_since_change = 0.0
             else:
                 delta_wh = integrated
         self.last_ts = ts

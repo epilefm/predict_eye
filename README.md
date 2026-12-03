@@ -28,7 +28,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.2.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.3.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -48,8 +48,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.2.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.2.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.3.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.3.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -143,18 +143,39 @@ um `.txt` com tabelas, colunas e quantidade de linhas.
 A WOONYOUNG não publica o mapa Modbus do WYES IoT SSR, ou seja, em qual endereço ficam tensão,
 corrente, potência, kWh, temperatura e o relé. Por isso o mapa é **configurável na tela**
 (*Cadastro → Perfis de comunicação*) e vem com um **mapa inicial NÃO confirmado**.
-Para descobrir o mapa real, há três caminhos (do mais rápido ao mais trabalhoso):
+Para descobrir o mapa real, há quatro caminhos (do mais rápido ao mais trabalhoso):
 
-1. **Pedir ao fornecedor/integrador** a tabela Modbus do WYES IoT SSR (ou o manual).
-2. **Diagnóstico → Ler registradores**: leia 40–60 endereços de um slave com função 03 e depois 04,
+1. **Descobrir o mapa automaticamente** (*Diagnóstico → passo 3*, ou *Cadastro → Masters → Descobrir
+   mapa*). Escolha um equipamento **ligado e funcionando** e clique em *Começar*. O app:
+   - acha as faixas de endereços que o módulo responde (funções 03, 04, 01 e 02);
+   - lê tudo várias vezes com o equipamento ligado e, de preferência, **desligado**: o app desliga
+     por uns 15 s e religa sozinho, ou você desliga pela chave da máquina quando ele pedir;
+   - reconhece cada medida pelo comportamento: a tensão fica perto de 127/220/380 V; a corrente e a
+     potência caem para zero ao desligar, e a potência acompanha tensão × corrente; o contador de
+     energia só sobe e no ritmo da potência; a temperatura fica estável entre 5 e 130 °C;
+   - mostra o valor de agora de cada medida (confira com o visor ou um alicate; a escala pode ser
+     trocada ali mesmo) e explica por que o consumo aparecia zerado, se o mapa antigo estava errado;
+   - aplica ao cadastro com um clique, guardando uma cópia do mapa anterior. Também grava um
+     relatório com todas as leituras (`logs\descoberta_*.txt`): mande esse arquivo se precisar de ajuda.
+2. **Pedir ao fornecedor/integrador** a tabela Modbus do WYES IoT SSR (ou o manual).
+3. **Diagnóstico → Ler registradores à mão**: leia 40–60 endereços de um slave com função 03 e depois 04,
    ligue e desligue a carga e veja o que muda (destacado em amarelo). Compare com o visor ou um
    alicate amperímetro para achar a escala.
-3. **Copiar o que o sistema antigo faz**: instale o Wireshark no PC servidor, filtre
+4. **Copiar o que o sistema antigo faz**: instale o Wireshark no PC servidor, filtre
    `ip.addr == <IP do master>` e capture alguns minutos do *gathering* antigo. Os pedidos mostram
    função, Unit ID e endereços exatos. Para RTU sobre TCP, use *Decode As → Modbus/RTU*.
 
+**Módulo que só mede corrente:** se não houver potência medida, o perfil pode calcular a potência
+pela corrente (*Cadastro → Perfis → Potência calculada*): potência = corrente × tensão × fator de
+potência. A tensão e o fator de potência lidos do módulo têm prioridade; senão valem os da tela
+(ex.: 220 V e 1,0 para resistências). O assistente de descoberta liga essa opção sozinho quando é o caso.
+
+**Consumo (kWh):** vem da diferença do contador de energia do módulo. Se o contador ficar parado
+enquanto a potência mostra consumo (endereço errado no mapa), o app passa a calcular pela potência e
+registra um aviso no log. Contadores de pouca resolução (que andam de 0,1 em 0,1 kWh) são aceitos.
+
 Se nenhum dos dois protocolos responder (Modbus TCP ou RTU sobre TCP), o master usa um protocolo
-proprietário. Nesse caso a captura do caminho 3 é necessária para escrever um driver específico; a
+proprietário. Nesse caso a captura do caminho 4 é necessária para escrever um driver específico; a
 camada `device/` foi feita para isso.
 
 ## ezTCP Manager

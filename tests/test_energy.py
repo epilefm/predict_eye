@@ -47,3 +47,37 @@ def test_clock_going_back_is_ignored():
     tr = EnergyTracker()
     tr.update(T0, 1000, 10.0)
     assert tr.update(T0 - timedelta(seconds=30), 1000, 10.5) == 0.0
+
+
+def test_stuck_counter_switches_to_power_and_credits_the_backlog():
+    """Contador "parado" (endereço errado no mapa) com potência mostrando consumo:
+    antes o consumo ficava zerado para sempre."""
+    tr = EnergyTracker(stuck_wh=250)
+    total = 0.0
+    t = T0
+    tr.update(t, 1000, 489.66)
+    for _ in range(12 * 60):            # 1 hora, leitura a cada 5 s, 1 kW, contador sem sair do lugar
+        t += timedelta(seconds=5)
+        total += tr.update(t, 1000, 489.66)
+    assert tr.counter_stuck and tr.stuck_events == 1
+    assert total == pytest.approx(1000.0, rel=0.01)   # 1 kW × 1 h, nada perdido
+
+
+def test_low_resolution_counter_is_not_called_stuck_and_never_double_counts():
+    """Contador de 0,1 kWh (anda a cada 100 Wh) é normal; e um contador de 1 kWh, que parece
+    parado, não pode ser somado duas vezes quando finalmente anda."""
+    for step_kwh in (0.1, 1.0):
+        tr = EnergyTracker(stuck_wh=250)
+        total = 0.0
+        t = T0
+        energy = 100.0
+        tr.update(t, 1200, energy)
+        exact = 0.0
+        for _ in range(12 * 120):       # 2 horas a 1,2 kW = 2,4 kWh
+            t += timedelta(seconds=5)
+            exact += 1200 * 5 / 3600
+            counter = 100.0 + (exact // (step_kwh * 1000)) * step_kwh
+            total += tr.update(t, 1200, counter)
+        assert total == pytest.approx(2400.0, rel=0.05), step_kwh
+        if step_kwh == 0.1:
+            assert not tr.counter_stuck and tr.stuck_events == 0

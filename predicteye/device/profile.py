@@ -71,6 +71,11 @@ class Profile:
     verify_delay_ms: int = 300
     confirmed: bool = False
     notes: str = ""
+    # Para módulos que medem só a corrente: potência = corrente × tensão × fator de potência.
+    # Usa a tensão e o FP lidos do módulo quando existirem; senão, os valores nominais abaixo.
+    power_from_current: bool = False
+    nominal_voltage_v: float = 220.0
+    nominal_pf: float = 1.0
 
     # -- endereçamento -----------------------------------------------------
 
@@ -86,6 +91,11 @@ class Profile:
 
     def active_points(self) -> dict[str, Point]:
         return {k: p for k, p in self.points.items() if p.enabled}
+
+    def derives_power(self) -> bool:
+        """True quando a potência vem do cálculo pela corrente (não há potência lida)."""
+        pw = self.points.get("power")
+        return self.power_from_current and not (pw is not None and pw.enabled)
 
     # -- validação ---------------------------------------------------------
 
@@ -115,6 +125,14 @@ class Profile:
                 errors.append(f"{label}: o bit deve estar entre 0 e 15.")
             if key != "relay_state" and p.fc in (1, 2):
                 errors.append(f"{label}: grandezas numéricas precisam de registradores (função 03 ou 04).")
+        if self.power_from_current:
+            cur = self.points.get("current")
+            if cur is None or not cur.enabled:
+                errors.append("Para calcular a potência pela corrente, ative a leitura da corrente.")
+            if not 1 <= self.nominal_voltage_v <= 1000:
+                errors.append("Tensão da rede para o cálculo: use um valor entre 1 e 1000 V (ex.: 220).")
+            if not 0.1 <= self.nominal_pf <= 1.0:
+                errors.append("Fator de potência para o cálculo: use um valor entre 0,1 e 1.")
         if self.relay.enabled:
             if self.relay.fc not in (5, 6):
                 errors.append("Comando do relé: use função 05 (coil) ou 06 (registrador).")

@@ -43,6 +43,7 @@ class ModbusServer:
         self.silent_units: set[int] = set()      # existem mas não respondem
         self.response_delay = 0.0                 # atraso artificial (s)
         self.gateway_exceptions = False           # unit ausente → exceção 11 (só TCP)
+        self.max_read_registers = 125             # aparelhos simples aceitam menos por pedido (→ exceção 3)
         self.max_connections = max_connections
         self.on_write: WriteHook | None = None
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -207,6 +208,8 @@ class ModbusServer:
         with mem.lock:
             if func in (1, 2, 3, 4):
                 address, count = struct.unpack(">HH", pdu[1:5])
+                if func in (3, 4) and count > self.max_read_registers:
+                    return exc(3)
                 if address + count - 1 > mem.max_address:
                     return exc(2)
                 if func in (1, 2):

@@ -39,7 +39,27 @@ def read_slave(client: ModbusClient, profile: Profile, slave_no: int) -> dict:
             sample[SAMPLE_KEYS.get(key, key)] = value
     if "relay_on" in sample:
         sample["relay_on"] = bool(sample["relay_on"])
+    derive_power(sample, profile)
     return sample
+
+
+def derive_power(sample: dict, profile: Profile) -> None:
+    """Módulo sem potência medida: potência = corrente × tensão × fator de potência.
+
+    Usa a tensão e o FP lidos quando existem e são plausíveis; senão, os nominais do perfil.
+    """
+    if not profile.derives_power() or sample.get("power_w") is not None:
+        return
+    i = sample.get("current_a")
+    if i is None:
+        return
+    v = sample.get("voltage_v")
+    if v is None or not 50 <= v <= 1000:
+        v = profile.nominal_voltage_v
+    pf = sample.get("pf")
+    if pf is None or not 0.1 <= pf <= 1.0:
+        pf = profile.nominal_pf
+    sample["power_w"] = max(0.0, float(i)) * v * pf
 
 
 def read_relay(client: ModbusClient, profile: Profile, slave_no: int) -> bool | None:

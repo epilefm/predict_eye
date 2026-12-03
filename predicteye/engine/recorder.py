@@ -91,7 +91,12 @@ class Recorder:
         ts: datetime = s["ts"]
         with self._lock:
             tracker = self._trackers.setdefault(eq_id, EnergyTracker(max_gap_s=max(120, self.poll_interval_s * 6)))
+            was_stuck = tracker.counter_stuck
             delta_wh = tracker.update(ts, s.get("power_w"), s.get("energy_kwh"))
+            if tracker.counter_stuck and not was_stuck:
+                log.warning("Equipamento %s: o contador de energia ficou parado em %s enquanto a potência mostrava "
+                            "consumo. O consumo passa a ser calculado pela potência. Confira o endereço da energia "
+                            "no perfil (Diagnóstico → Descobrir mapa).", eq_id, s.get("energy_kwh"))
             prev_ts = self._last_sample_ts.get(eq_id)
             self._last_sample_ts[eq_id] = ts
 

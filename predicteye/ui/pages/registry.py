@@ -260,9 +260,12 @@ class RegistryPage(QWidget):
         self.m_edit = button("Editar", None, self._edit_master, icon_name="pencil")
         self.m_scan = button("Detectar slaves", None, self._scan_master,
                              "Pergunta a cada número de slave (1 a 40) e cadastra os que responderem.")
+        self.m_disc = button("Descobrir mapa", None, self._discover_master,
+                             "Reconhece sozinho onde estão consumo, corrente, tensão e temperatura neste módulo.",
+                             icon_name="search")
         self.m_diag = button("Abrir no diagnóstico", None, self._diag_master, icon_name="activity")
         self.m_del = button("Excluir", "danger", self._delete_master, icon_name="trash")
-        for b in (self.m_edit, self.m_scan, self.m_diag, self.m_del):
+        for b in (self.m_edit, self.m_scan, self.m_disc, self.m_diag, self.m_del):
             bar.addWidget(b)
         bar.addStretch(1)
         lay.addLayout(bar)
@@ -322,7 +325,7 @@ class RegistryPage(QWidget):
 
     def _m_sel(self) -> None:
         has = self._sel_master() is not None
-        for b in (self.m_edit, self.m_scan, self.m_diag, self.m_del):
+        for b in (self.m_edit, self.m_scan, self.m_disc, self.m_diag, self.m_del):
             b.setEnabled(has)
 
     def _new_master(self) -> None:
@@ -350,6 +353,17 @@ class RegistryPage(QWidget):
     def _scan_master(self) -> None:
         m = self.ctx.topo.master(self._sel_master())
         if m and ScanDialog(self, self.ctx, m).exec():
+            self._after_save()
+
+    def _discover_master(self) -> None:
+        m = self.ctx.topo.master(self._sel_master())
+        if not m:
+            return
+        from ..discovery_dialog import DiscoveryDialog
+
+        dlg = DiscoveryDialog(self, self.ctx, m)
+        dlg.exec()
+        if dlg.applied:
             self._after_save()
 
     def _diag_master(self) -> None:
@@ -502,6 +516,29 @@ class ProfileEditor(QWidget):
                             "220,5 V → escala 0,1. Ordem: só para tipos de 32 bits (ABCD é o mais comum).",
                             "Help", wrap=True))
 
+        derive_box = QGridLayout()
+        derive_box.setHorizontalSpacing(14)
+        self.derive = QCheckBox("Calcular a potência pela corrente (para módulos que não medem potência)")
+        self.d_volts = QSpinBox()
+        self.d_volts.setRange(1, 1000)
+        self.d_volts.setSuffix(" V")
+        self.d_volts.setMaximumWidth(160)
+        self.d_pf = CompactDoubleSpinBox()
+        self.d_pf.setDecimals(2)
+        self.d_pf.setRange(0.1, 1.0)
+        self.d_pf.setSingleStep(0.05)
+        self.d_pf.setMaximumWidth(160)
+        derive_box.addWidget(label("Potência calculada", "SectionTitle"), 0, 0, 1, 2)
+        derive_box.addWidget(self.derive, 1, 0, 1, 2)
+        derive_box.addWidget(Field("Tensão da rede", self.d_volts, "Usada quando o módulo não mede a tensão."), 2, 0)
+        derive_box.addWidget(Field("Fator de potência", self.d_pf, "1 para resistências (fornos, aquecedores)."), 2, 1)
+        derive_box.addWidget(label("Potência = corrente × tensão × fator de potência. A tensão e o fator de potência "
+                                   "lidos do módulo têm prioridade. Só vale com a linha \"Potência\" desmarcada e a "
+                                   "\"Corrente\" marcada. O consumo é calculado a partir dessa potência.",
+                                   "Help", wrap=True), 3, 0, 1, 2)
+        self.derive.toggled.connect(lambda on: (self.d_volts.setEnabled(on), self.d_pf.setEnabled(on)))
+        lay.addLayout(derive_box)
+
         relay_box = QGridLayout()
         relay_box.setHorizontalSpacing(14)
         self.r_enabled = QCheckBox("Este perfil permite ligar/desligar")
@@ -599,6 +636,12 @@ class ProfileEditor(QWidget):
         self.verify_ms.setValue(p.verify_delay_ms)
         self.confirmed.setChecked(p.confirmed)
         self.unconfirmed.setVisible(not p.confirmed)
+        self.derive.setChecked(p.power_from_current)
+        self.d_volts.setValue(int(round(p.nominal_voltage_v)))
+        self.d_pf.setValue(p.nominal_pf)
+        self.d_volts.setEnabled(p.power_from_current)
+        self.d_pf.setEnabled(p.power_from_current)
+        self._notes = p.notes
         self.error.setText("")
         self.del_btn.setEnabled(len(self.ctx.topo.profiles) > 1)
         self._addr_mode()
@@ -622,7 +665,9 @@ class ProfileEditor(QWidget):
             relay=RelayWrite(fc=self.r_fc.currentData(), address=self.r_addr.value(), on_value=self.r_on.value(),
                              off_value=self.r_off.value(), enabled=self.r_enabled.isChecked()),
             verify_after_write=self.verify.isChecked(), verify_delay_ms=self.verify_ms.value(),
-            confirmed=self.confirmed.isChecked())
+            confirmed=self.confirmed.isChecked(), notes=getattr(self, "_notes", ""),
+            power_from_current=self.derive.isChecked(), nominal_voltage_v=float(self.d_volts.value()),
+            nominal_pf=float(self.d_pf.value()))
 
     def _save(self) -> None:
         p = self._collect()

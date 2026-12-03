@@ -105,9 +105,37 @@ Rode todos com `python -m pytest`.
 | Atributo com o mesmo nome de um método do Qt | Uma varredura automática procura `self.x` que esconda métodos do Qt (ex.: `metric`, usado no desenho). Encontrou e corrigiu um caso novo. | varredura AST (`docs`) |
 | Abas recriadas sobrepostas | O seletor de abas é um só; as abas são acrescentadas a ele. | `test_design::test_tabview_has_a_single_switcher` |
 
+## Descoberta automática do mapa e consumo (1.3.0)
+
+| Situação | Comportamento | Teste |
+|---|---|---|
+| Consumo zerado com a temperatura funcionando (o caso visto na fábrica) | O assistente mostra "Por que o consumo aparecia zerado", por exemplo: a potência ficou em 0 com o equipamento consumindo, ou o contador de energia ficou parado. Aplicado o mapa novo, o consumo aparece. | `test_discovery::test_unknown_map_on_input_registers_with_decoys`, `test_discovery_ui::test_wizard_finds_map_applies_it_and_power_shows_up` |
+| Mapa totalmente diferente do padrão (função 04, float, 32 bits CDAB, escala 0,001) | É reconhecido pelo comportamento, não pelo endereço. | `test_discovery::test_unknown_map_on_input_registers_with_decoys` |
+| Registradores "isca": valor fixo 220 (configuração), limite de alarme 60, relógio interno que só sobe | Não são confundidos com tensão, temperatura ou contador de energia. A tensão medida varia um pouco, e o contador de energia precisa parar com o equipamento desligado e andar no ritmo da potência. | idem |
+| Corrente que, na escala errada, parece 89 V ou 148 V | Um valor que cai a zero ao desligar nunca é escolhido como tensão. Candidatas longe das tensões de rede precisam de mais evidência. | `test_discovery::test_current_only_module_gets_calculated_power_and_consumption` (repetido 20×) |
+| Temperatura quase parada que "acompanha" a corrente num teste curto | Corrente e potência só formam par se caírem juntas ao desligar, ou se a razão entre elas for bem mais estável que cada uma. | idem |
+| Módulo que só mede corrente | A potência é calculada pela corrente × tensão (medida ou nominal) × fator de potência, e o consumo deixa de ser zero. | `test_discovery::test_current_only_module_gets_calculated_power_and_consumption`, `test_derived_power_rules_and_validation` |
+| Não dá para saber se um valor é corrente ou potência | A linha vem marcada "Corrente ou potência?", com a escolha na tela e a dica de conferir com o alicate ou a placa do equipamento. | `test_current_only_module…` (`ambiguous_with`) |
+| Escala sugerida errada (o alicate mostra 10× diferente) | A escala é trocada na própria tabela e o valor mostrado acompanha na hora. | `test_discovery_ui::test_wizard_finds_map_applies_it_and_power_shows_up` |
+| Teste sem desligar o equipamento | Funciona com certeza "média". O estado do relé não é sugerido, porque sem desligar não há prova. | `test_discovery::test_without_switching_off_current_and_power_still_pair` |
+| Equipamento parado durante o teste | Nada é inventado: "Não deu para identificar a corrente nem a potência. O equipamento estava funcionando?" | `test_discovery::test_equipment_not_consuming_is_explained` |
+| O app desliga o equipamento e o teste é cancelado, a janela é fechada ou dá erro no meio | O relé é religado em qualquer caso (3 tentativas). Se não conseguir, aparece um aviso vermelho para religar à mão. | `test_relay_is_switched_back_on_when_cancelled_while_off`, `test_relay_is_switched_back_on_after_an_error`, `test_discovery_ui::test_closing_mid_test_switches_equipment_back_on` |
+| O comando de desligar não desliga (relé com endereço errado) | "Ao desligar, nenhuma medida caiu para zero…", com a dica de conferir o comando do relé. Se funcionou, aparece "O comando de desligar do app funcionou". | `analyze` (mensagens) |
+| Liga/desliga ainda não testado, comandos bloqueados ou equipamento "somente monitoramento" | A opção "o app desliga" fica indisponível, com o motivo, e a tela sugere desligar na máquina. Antes de desligar pelo app, há uma confirmação. | `test_discovery_ui::test_app_switch_off_unavailable_when_commands_blocked` |
+| Desligar pelo disjuntor do módulo em vez da chave da máquina | A instrução diz para usar a chave da máquina. Se o módulo parar de responder: "O slave parou de responder durante a leitura". | `DiscoverySession.sample` |
+| Slave errado / que não responde | Falha em poucos segundos: "O slave N não respondeu. Confira o número do slave e o protocolo (TCP × RTU)". | `test_silent_slave_fails_fast_with_clear_message`, `test_discovery_ui::test_wizard_reports_unreachable_slave_on_first_page` |
+| Sistema antigo (gathering) ocupando a única conexão do ezTCP | "Sem conexão com o master… se o sistema antigo estiver conectado a ele, feche-o". A coleta do próprio app fica pausada durante o teste e volta sozinha. | `test_busy_connection_points_to_the_old_system`, `test_wizard_finds_map…` (pausa e retomada) |
+| Módulo com poucos endereços, ou que recusa leituras grandes | A busca acha as bordas por busca binária. Faixas só são juntadas em pedidos maiores depois de conferir que o módulo aceita. | `test_module_with_few_registers`, `test_module_that_refuses_big_reads` |
+| Perfil usado por vários masters | Confirmação antes de atualizar ("todos passam a usar o mapa novo"), com cópia de segurança do mapa anterior. Opção de criar um perfil só para aquele master. | `test_discovery_ui::test_wizard_finds_map…` (cópia "antes da descoberta") |
+| Contador de energia parado enquanto a potência mostra consumo | Depois de 250 Wh sem o contador andar, o consumo passa a vir da potência, incluindo o que ficou para trás. Fica um aviso no log. Se o contador voltar a andar, o salto não é somado duas vezes. | `test_energy::test_stuck_counter_switches_to_power_and_credits_the_backlog` |
+| Contador de pouca resolução (anda de 0,1 em 0,1 kWh) | **Defeito encontrado e corrigido:** cada degrau de 100 Wh era descartado como "salto impossível", e o consumo ficava quase zerado (40 Wh em vez de 2.400 Wh em 2 horas). Agora o limite considera o consumo acumulado desde o último degrau. | `test_energy::test_low_resolution_counter_is_not_called_stuck_and_never_double_counts` |
+| Perfil salvo antes da 1.3.0 | Abre normalmente, com "potência calculada" desligada. Salvar o perfil na tela não apaga mais as observações. | `test_discovery::test_old_profile_json_still_loads` |
+
 ## O que NÃO foi possível testar aqui
 
-- **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido (veja o README).
+- **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido. A descoberta
+  automática foi testada contra simuladores com vários mapas diferentes. No módulo real, o relatório
+  `logs\descoberta_*.txt` mostra exatamente o que foi lido, se algo não for reconhecido.
 - **SQL Server real**: o SQL foi validado por compilação e os erros do driver ODBC foram exercitados,
   mas a execução em um servidor real só acontece no PC da fábrica.
 - **Criação da tarefa com permissão de administrador**: exige clicar no aviso do UAC, o que um teste

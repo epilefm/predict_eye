@@ -306,10 +306,12 @@ QFrame#Banner {{ border-radius: 10px; }}
 QFrame#Banner[tone="warning"] {{ background: #FFFBEB; border: 1px solid #FDE68A; }}
 QFrame#Banner[tone="danger"] {{ background: #FEF2F2; border: 1px solid #FECACA; }}
 QFrame#Banner[tone="info"] {{ background: {ACCENT_SOFT}; border: 1px solid #BFDBFE; }}
+QFrame#Banner[tone="success"] {{ background: #F0FDF4; border: 1px solid #BBF7D0; }}
 QLabel#BannerText {{ font-size: 13px; }}
 QFrame#Banner[tone="warning"] QLabel#BannerText {{ color: #78350F; }}
 QFrame#Banner[tone="danger"] QLabel#BannerText {{ color: #7F1D1D; }}
 QFrame#Banner[tone="info"] QLabel#BannerText {{ color: #1E3A8A; }}
+QFrame#Banner[tone="success"] QLabel#BannerText {{ color: #14532D; }}
 
 /* ---------- superfícies ---------- */
 QFrame#Card, QFrame#Section {{ background: {RAISED}; border: 1px solid {BORDER}; border-radius: 12px; }}

@@ -136,8 +136,22 @@ class DiagnosticsPage(QWidget):
         l2.addWidget(self.out2)
         root.addWidget(s2)
 
-        # -- 3. registradores ------------------------------------------------
-        s3, l3 = _step(3, "Ler registradores (descobrir o mapa)",
+        # -- 3. descoberta automática ------------------------------------------
+        sd, ld = _step(3, "Descobrir o mapa automaticamente (recomendado)",
+                       "O app reconhece sozinho onde estão a tensão, a corrente, a potência, o consumo e a "
+                       "temperatura, comparando o equipamento ligado e desligado. Use quando o consumo aparecer "
+                       "zerado ou estranho. No final, um clique aplica o resultado ao cadastro.")
+        row = QHBoxLayout()
+        self.b_discover = button("Descobrir mapa…", "primary", self._discover, icon_name="search")
+        row.addWidget(self.b_discover)
+        self.discover_note = label("Escolha um master cadastrado acima.", "Muted")
+        row.addWidget(self.discover_note)
+        row.addStretch(1)
+        ld.addLayout(row)
+        root.addWidget(sd)
+
+        # -- 4. registradores ------------------------------------------------
+        s3, l3 = _step(4, "Ler registradores à mão",
                        "Mostra os valores crus de um slave. Dica: anote o que o visor/multímetro mostra, ligue e "
                        "desligue o equipamento e veja quais endereços mudam — ali estão corrente e potência. "
                        "Valores que mudam ficam destacados.")
@@ -180,7 +194,7 @@ class DiagnosticsPage(QWidget):
         root.addWidget(s3)
 
         # -- 4. relé -----------------------------------------------------------
-        s4, l4 = _step(4, "Testar o comando do relé",
+        s4, l4 = _step(5, "Testar o comando do relé",
                        "Envia um comando de liga/desliga direto para um endereço. ATENÇÃO: isto aciona o "
                        "equipamento de verdade. Use com o equipamento em condição segura.")
         row = QHBoxLayout()
@@ -270,6 +284,8 @@ class DiagnosticsPage(QWidget):
         self.pause.setChecked(m is not None and self._paused_master == m.id)
         self.pause.blockSignals(False)
         self.pause.setEnabled(m is not None and self.ctx.local)
+        self.b_discover.setEnabled(m is not None)
+        self.discover_note.setVisible(m is None)
 
     def _toggle_pause(self, on: bool) -> None:
         m = self.ctx.topo.master(self.master.currentData())
@@ -288,6 +304,15 @@ class DiagnosticsPage(QWidget):
         self.pause.setChecked(False)
         self.pause.blockSignals(False)
         self.auto.setChecked(False)
+
+    def _discover(self) -> None:
+        m = self.ctx.topo.master(self.master.currentData())
+        if not m:
+            return
+        from ..discovery_dialog import DiscoveryDialog
+
+        self.release_pause()  # o assistente pausa a coleta por conta própria
+        DiscoveryDialog(self, self.ctx, m).exec()
 
     def _target(self) -> tuple[str, int, str] | None:
         host = self.host.text().strip()
