@@ -258,12 +258,16 @@ class AppContext(QObject):
             pending = dict(ids)
             final: dict[int, tuple[bool, str]] = {}
             while pending and time.monotonic() < deadline:
+                try:
+                    rows = repo.get_commands(list(pending.values()))   # uma consulta para todos
+                except Exception:  # noqa: BLE001 - banco oscilou: tenta de novo no próximo ciclo
+                    rows = {}
                 for eq_id, cid in list(pending.items()):
-                    row = repo.get_command(cid)
+                    row = rows.get(cid)
                     if row and row["status"] in ("ok", "failed"):
                         final[eq_id] = (row["status"] == "ok", row["result"])
                         del pending[eq_id]
-                time.sleep(0.5)
+                time.sleep(1.0)
             for eq_id in pending:
                 final[eq_id] = (False, "O coletor não respondeu. Ele está rodando?")
             return [(i, *final[i]) for i, _ in ids]
@@ -280,7 +284,8 @@ class AppContext(QObject):
             if on_done:
                 on_done([(i, False, str(exc)) for i in eq_ids])
 
-        run_bg(work, on_ok=done, on_err=fail)
+        # espera as respostas (até ~2 min numa linha grande): linha própria, não ocupa as da tela
+        run_bg(work, on_ok=done, on_err=fail, long=True)
 
     def is_busy(self, eq_id: int) -> bool:
         t = self.busy.get(eq_id)

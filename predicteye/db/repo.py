@@ -586,6 +586,18 @@ class Repository:
             r = conn.execute(select(s.command).where(s.command.c.id == command_id)).mappings().first()
         return dict(r) if r else None
 
+    def get_commands(self, command_ids: list[int]) -> dict[int, dict]:
+        """Vários comandos numa consulta só (a tela remota acompanha uma linha inteira)."""
+        if not command_ids:
+            return {}
+        out: dict[int, dict] = {}
+        with self.engine.connect() as conn:
+            for i in range(0, len(command_ids), 500):
+                chunk = command_ids[i:i + 500]
+                for r in conn.execute(select(s.command).where(s.command.c.id.in_(chunk))).mappings():
+                    out[int(r["id"])] = dict(r)
+        return out
+
     def recent_commands(self, equipment_id: int | None = None, limit: int = 100) -> list[dict]:
         q = select(s.command).order_by(s.command.c.id.desc()).limit(limit)
         if equipment_id:

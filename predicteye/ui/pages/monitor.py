@@ -454,7 +454,13 @@ class DetailPanel(QFrame):
         self.spark_t.set_values([])
         self.cmds.setText("carregando…")
         self.refresh()
-        self._load_history()
+        # cliques rápidos em vários cartões: só o último busca o histórico no banco
+        if not hasattr(self, "_hist_timer"):
+            self._hist_timer = QTimer(self)
+            self._hist_timer.setSingleShot(True)
+            self._hist_timer.setInterval(250)
+            self._hist_timer.timeout.connect(self._load_history)
+        self._hist_timer.start()
 
     def _load_history(self) -> None:
         if self.eq_id is None or not self.isVisible():

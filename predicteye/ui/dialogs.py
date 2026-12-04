@@ -255,7 +255,7 @@ class MasterDialog(FormDialog):
                                   + ("\n(80 = página web de configuração; 23 = telnet. Não são a porta de dados.)"
                                      if any(r.port in (80, 23) for r in open_) else ""))
 
-        run_bg(diag.scan_ports, host, on_ok=done,
+        run_bg(diag.scan_ports, host, on_ok=done, long=True,
                on_err=lambda e: (self.port_btn.setEnabled(True), self.test_out.setText(error_text(e))))
 
     def _on_ok(self) -> None:
@@ -497,7 +497,7 @@ class ScanDialog(QDialog):
             self.start_btn.setEnabled(True)
             self.status.setText(error_text(exc))
 
-        run_bg(work, on_ok=done, on_err=fail)
+        run_bg(work, on_ok=done, on_err=fail, long=True)
 
     def _resume(self) -> None:
         if self._paused_here and self.ctx.engine:

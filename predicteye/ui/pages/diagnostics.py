@@ -205,6 +205,7 @@ class DiagnosticsPage(QWidget):
         self.w_fc = QComboBox()
         self.w_fc.addItem("06 · Registrador", 6)
         self.w_fc.addItem("05 · Coil", 5)
+        self.w_fc.addItem("16 · Registradores (múltipla)", 16)
         self.w_addr = QSpinBox()
         self.w_addr.setRange(0, 65535)
         self.w_on = QSpinBox()
@@ -409,7 +410,8 @@ class DiagnosticsPage(QWidget):
                     out.append("⚠ O master cadastrado usa outro protocolo. Ajuste no cadastro do master.")
             self.out1.setText("\n".join(out))
 
-        run_bg(work, on_ok=done, on_err=lambda e: (self.b_test.setEnabled(True), self.out1.setText(error_text(e))))
+        run_bg(work, on_ok=done, long=True,
+               on_err=lambda e: (self.b_test.setEnabled(True), self.out1.setText(error_text(e))))
 
     def _ports(self) -> None:
         t = self._target()
@@ -423,7 +425,7 @@ class DiagnosticsPage(QWidget):
             lines = [("✔ " if r.open else "· ") + r.message for r in results]
             self.out1.setText("\n".join(lines))
 
-        run_bg(diag.scan_ports, t[0], on_ok=done,
+        run_bg(diag.scan_ports, t[0], on_ok=done, long=True,
                on_err=lambda e: (self.b_ports.setEnabled(True), self.out1.setText(error_text(e))))
 
     # -- 2 ------------------------------------------------------------------
@@ -454,7 +456,8 @@ class DiagnosticsPage(QWidget):
                 self.out2.setText("Nenhum slave respondeu. Teste o outro protocolo (TCP × RTU) ou confira a porta.")
 
         run_bg(diag.scan_units, host, port, framing, list(range(a, b + 1)), fc, self.r_start.value(), 0.5,
-               on_ok=done, on_err=lambda e: (self.b_scan.setEnabled(True), self.out2.setText(error_text(e))))
+               on_ok=done, long=True,
+               on_err=lambda e: (self.b_scan.setEnabled(True), self.out2.setText(error_text(e))))
 
     # -- 3 ------------------------------------------------------------------
 
@@ -565,7 +568,7 @@ class DiagnosticsPage(QWidget):
         verb = "LIGAR" if on else "DESLIGAR"
         unlock = self.w_unlock.isChecked()
         u_addr, u_val = self.w_unlock_addr.value(), self.w_unlock_val.value()
-        if unlock and fc == 6 and u_addr == addr:
+        if unlock and fc in (6, 16) and u_addr == addr:
             self.out4.setText("✖ O endereço de destravar tem de ser diferente do endereço do comando.")
             return
         if not confirm(self, f"Enviar {verb}",
@@ -574,7 +577,7 @@ class DiagnosticsPage(QWidget):
                        "antes, para poder desfazer. Continuar?", f"Enviar {verb}", danger=True):
             return
         value = self.w_on.value() if on else self.w_off.value()
-        regs = ([u_addr] if unlock else []) + ([addr] if fc == 6 else [])
+        regs = ([u_addr] if unlock else []) + ([addr] if fc in (6, 16) else [])
         m = self.ctx.topo.master(self.master.currentData())
         paused_here = False
         if m and self.ctx.local and self.ctx.engine and self._paused_master != m.id:
@@ -598,6 +601,8 @@ class DiagnosticsPage(QWidget):
                     _t.sleep(0.05)
                 if fc == 5:
                     c.write_coil(unit, addr, on)
+                elif fc == 16:
+                    c.write_registers(unit, addr, [value])
                 else:
                     c.write_register(unit, addr, value)
                 _t.sleep(0.3)

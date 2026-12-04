@@ -292,3 +292,52 @@ def test_learn_dialog_reports_capture_error(app, tmp_path, monkeypatch):
     dlg.close()
     db.dispose()
     paths.reset_cache()
+
+
+def test_learn_dialog_blocks_when_collection_runs_elsewhere_and_detects_timeout(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("PREDICTEYE_DATA", str(tmp_path / "dados3"))
+    from predicteye import paths
+
+    paths.reset_cache()
+    from predicteye.config import DbConfig, LocalConfig
+    from predicteye.db.database import ensure_schema, make_engine
+    from predicteye.db.repo import Repository
+    from predicteye.device.simulator import WyesSimulator
+    from predicteye.engine.engine import CollectorEngine
+    from predicteye.model import Master, Settings
+    from predicteye.ui.context import AppContext
+    from predicteye.ui.learn_dialog import LearnDialog
+
+    cfg = LocalConfig(db=DbConfig(backend="sqlite", sqlite_path=str(tmp_path / "t.db")), configured=True)
+    db = make_engine(cfg.db)
+    ensure_schema(db)
+    repo = Repository(db)
+    repo.save_settings(Settings())
+    # 1) coleta "como serviço": viva, mas fora desta janela → não dá para pausar → começo bloqueado
+    remote = AppContext(cfg, db, None)
+    remote.snapshot = {"engine": {"alive": True}}
+    dlg = LearnDialog(None, remote, launcher=lambda *a: 0)
+    assert not dlg.start_btn.isEnabled() and not dlg.remote_warn.isHidden()
+    dlg.close()
+    # 2) a escuta acaba sozinha (tempo máximo) sem a pessoa terminar → avisa e devolve a coleta
+    sim = WyesSimulator({1: 500}, seed=63).start()
+    pid = repo.list_profiles()[0][0]
+    mid = repo.save_master(Master(name="M", host="127.0.0.1", port=sim.port, profile_id=pid, timeout_ms=300))
+    engine = CollectorEngine(db, mode="app")
+    assert engine.start()[0]
+    ctx = AppContext(cfg, db, engine)
+    ctx.reload_topology()
+    assert pump(app, lambda: ctx.topo.master(mid) is not None, 10)
+    dlg = LearnDialog(None, ctx, launcher=lambda *a: (time.sleep(0.5), 0)[1])
+    dlg._start()
+    assert pump(app, lambda: engine.workers[mid].paused, 5)
+    assert pump(app, lambda: dlg.stack.currentIndex() == 0 and not dlg.prep_error.isHidden(), 10)
+    assert "terminou sozinha" in dlg.prep_error.label.text()
+    assert pump(app, lambda: not engine.workers[mid].paused, 5)
+    dlg.close()
+    ctx.snap_timer.stop()
+    ctx.topo_timer.stop()
+    engine.stop()
+    sim.stop()
+    db.dispose()
+    paths.reset_cache()

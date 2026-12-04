@@ -23,7 +23,9 @@ from .context import AppContext
 from .tasks import error_text, run_bg
 from .widgets import Banner, button, confirm, label
 
-MAX_SECONDS = 600
+MAX_SECONDS = 900
+MAX_EVENTS = 40_000
+OFF_LOOKBACK_S = 90     # o comando de desligar foi mandado pouco antes do clique em "Já desliguei"
 
 
 def default_launcher(out: Path, stop: Path, ports: list[int], seconds: float) -> int:
@@ -48,6 +50,8 @@ class LearnDialog(QDialog):
         self.t_listen = self.t_off = self.t_on = None
         self.learned: L.LearnedCommand | None = None
         self.saved = False
+        self._finished_by_user = False
+        self._phase = "off"
         self.setWindowTitle("Aprender com o sistema antigo")
         self.setMinimumSize(820, 640)
         root = QVBoxLayout(self)
@@ -95,13 +99,26 @@ class LearnDialog(QDialog):
         self.prep_error = Banner("", "danger")
         self.prep_error.hide()
         lay.addWidget(self.prep_error)
+        self.remote_warn = Banner("A coleta do Predict Eye está rodando como serviço (ou em outro PC), e esta tela não "
+                                  "consegue pausá-la. Os módulos aceitam uma conexão por vez: pare a coleta antes de "
+                                  "aprender (Configurações → Iniciar com o Windows → parar o serviço) e reabra esta "
+                                  "tela.", "warning")
+        self.remote_warn.setVisible(self._collector_elsewhere())
+        lay.addWidget(self.remote_warn)
         lay.addStretch(1)
         row = QHBoxLayout()
         row.addStretch(1)
         self.start_btn = button("Começar a escutar", "primary", self._start, icon_name="activity")
+        self.start_btn.setEnabled(not self._collector_elsewhere())
         row.addWidget(self.start_btn)
         lay.addLayout(row)
         return w
+
+    def _collector_elsewhere(self) -> bool:
+        """A coleta roda fora desta janela (serviço do Windows ou outro PC) e está viva."""
+        if self.ctx.local:
+            return False
+        return bool(self.ctx.snapshot.get("engine", {}).get("alive"))
 
     def _page_listen(self) -> QWidget:
         w = QWidget()
@@ -163,6 +180,7 @@ class LearnDialog(QDialog):
         self.stop_flag = logs / f"escuta_{stamp}.parar"
         self.out.write_text("", encoding="utf-8")
         self.events, self._line = [], 0
+        self._finished_by_user = False
         self.t_listen, self.t_off, self.t_on = time.time(), None, None
         self.live.clear()
         self.prep_error.hide()
@@ -180,7 +198,7 @@ class LearnDialog(QDialog):
         def work():
             return launcher(out, stop, ports, MAX_SECONDS)
 
-        run_bg(work, on_ok=self._capture_ended, on_err=self._capture_failed)
+        run_bg(work, on_ok=self._capture_ended, on_err=self._capture_failed, long=True)
 
     def _set_phase(self, phase: str) -> None:
         self._phase = phase
@@ -196,6 +214,11 @@ class LearnDialog(QDialog):
         if self.out is None:
             return
         new, self._line = L.read_events(self.out, self._line)
+        if len(self.events) > MAX_EVENTS:
+            # memória limitada: todas as escritas ficam; das leituras, só as mais recentes
+            writes = [e for e in self.events if e.get("kind") != "read"]
+            reads = [e for e in self.events if e.get("kind") == "read"][-MAX_EVENTS // 2:]
+            self.events = sorted(writes + reads, key=lambda e: e.get("t", 0))
         for ev in new:
             self.events.append(ev)
             kind = ev.get("kind")
@@ -248,6 +271,7 @@ class LearnDialog(QDialog):
         self._finish()
 
     def _finish(self) -> None:
+        self._finished_by_user = True
         if self.stop_flag:
             self.stop_flag.touch()
         QTimer.singleShot(1200, self._analyze)
@@ -261,7 +285,8 @@ class LearnDialog(QDialog):
             return
         split = self.t_off + 0.3          # o comando de desligar chega antes do clique em "Já desliguei"
         on_window = (split, self.t_on + 1.0) if self.t_on else None
-        self.learned = L.learn_command(self.events, (self.t_listen or 0, split), on_window)
+        off_start = max(self.t_listen or 0, self.t_off - OFF_LOOKBACK_S)
+        self.learned = L.learn_command(self.events, (off_start, split), on_window)
         reads = L.summarize_reads(self.events)
         self.reads.clear()
         for line in reads or ["Nenhuma leitura do sistema antigo foi vista."]:
@@ -295,9 +320,13 @@ class LearnDialog(QDialog):
         return next((m for m in self.ctx.topo.masters if m.host == host and str(m.port) == port), None)
 
     def _capture_ended(self, code) -> None:
-        if self._running and code not in (0, None) and self.stack.currentIndex() == 1:
-            msgs = {5: "A escuta precisa de permissão de administrador.", 2: "Pedido de escuta inválido."}
-            self._fail(msgs.get(code, f"A escuta terminou com erro ({code}). Veja o arquivo {self.out.name}."))
+        if self._running and self.stack.currentIndex() == 1 and not self._finished_by_user:
+            if code in (0, None):
+                self._fail(f"A escuta terminou sozinha (tempo máximo de {MAX_SECONDS // 60} minutos). A coleta "
+                           "do Predict Eye voltou. Clique em Começar de novo quando estiver pronto.")
+            else:
+                msgs = {5: "A escuta precisa de permissão de administrador.", 2: "Pedido de escuta inválido."}
+                self._fail(msgs.get(code, f"A escuta terminou com erro ({code}). Veja o arquivo {self.out.name}."))
         self._running = False
 
     def _capture_failed(self, exc: Exception) -> None:

@@ -66,6 +66,9 @@ def odbc_connection_string(cfg: DbConfig, database: str | None = None) -> str:
     return ";".join(parts) + ";"
 
 
+QUERY_TIMEOUT_S = 45   # limite de cada consulta no SQL Server
+
+
 def make_engine(cfg: DbConfig, database: str | None = None) -> Engine:
     if cfg.backend == "sqlite":
         path = cfg.resolved_sqlite_path()
@@ -89,15 +92,28 @@ def make_engine(cfg: DbConfig, database: str | None = None) -> Engine:
     odbc = odbc_connection_string(cfg, database)
     driver = pick_driver(cfg)
     fast = driver.startswith("ODBC Driver")  # o driver antigo não suporta bem fast_executemany
-    return create_engine(
+    eng = create_engine(
         "mssql+pyodbc:///?odbc_connect=" + quote_plus(odbc),
         connect_args={"timeout": int(cfg.login_timeout_s)},
         pool_pre_ping=True,
         pool_recycle=1800,
         pool_size=5,
-        max_overflow=5,
+        max_overflow=10,
+        pool_timeout=20,          # sem conexão livre em 20 s: erro claro, em vez de esperar para sempre
         fast_executemany=fast,
     )
+
+    event.listen(eng, "connect", set_query_timeout)
+    return eng
+
+
+def set_query_timeout(dbapi_conn, _record=None) -> None:
+    """O "timeout" de conexão só vale para CONECTAR. Sem este, uma consulta presa (servidor travado,
+    rede caída no meio) esperaria para sempre — e com ela a gravação e os agendamentos."""
+    try:
+        dbapi_conn.timeout = QUERY_TIMEOUT_S
+    except Exception:  # noqa: BLE001 - driver sem suporte: segue sem limite
+        pass
 
 
 def db_now(conn) -> datetime:

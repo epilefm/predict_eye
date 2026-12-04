@@ -699,7 +699,7 @@ class DiscoveryDialog(QDialog):
             return D.run_guided(session, plan["off"], plan["on_s"], plan["off_s"], plan["interval"],
                                 plan["settle"], progress=bridge.progress.emit, wait_manual_off=wait_manual)
 
-        run_bg(work, on_ok=self._captured, on_err=self._failed)
+        run_bg(work, on_ok=self._captured, on_err=self._failed, long=True)
 
     def _captured(self, capture: D.Capture) -> None:
         self._resume()

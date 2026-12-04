@@ -13,6 +13,28 @@ from .paths import logs_dir
 unhandled_errors = 0
 
 
+def cleanup_old_reports(days: int = 60) -> int:
+    """Apaga relatórios de descoberta e arquivos de escuta com mais de `days` dias (a pasta de logs não
+    cresce para sempre). Os logs do app já são rotativos."""
+    import time as _time
+
+    limit = _time.time() - days * 86400
+    removed = 0
+    try:
+        folder = logs_dir()
+        for pattern in ("descoberta_*.txt", "escuta_*.jsonl", "escuta_*.parar"):
+            for f in folder.glob(pattern):
+                try:
+                    if f.stat().st_mtime < limit:
+                        f.unlink()
+                        removed += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return removed
+
+
 def setup_logging(name: str = "predicteye", console: bool = False) -> None:
     root = logging.getLogger()
     if getattr(root, "_pe_configured", False):

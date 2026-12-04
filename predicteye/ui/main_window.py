@@ -34,6 +34,7 @@ from .pages.monitor import MonitorPage
 from .pages.registry import RegistryPage
 from .pages.schedules import SchedulesPage
 from .pages.settings import SettingsPage
+from .tasks import error_text, run_bg
 from .widgets import Banner, Pill, Toast, confirm, info, label
 
 NAV_ICONS = {"monitor": "gauge", "consumption": "zap", "schedules": "calendar", "registry": "server",
@@ -339,22 +340,47 @@ class MainWindow(QMainWindow):
     # -- coleta local -------------------------------------------------------------
 
     def set_engine(self, on: bool) -> None:
+        """Inicia/para a coleta neste PC. Fora da tela: com o banco lento ou fora do ar, iniciar e parar
+        podem levar vários segundos, e a janela não pode congelar."""
+        if self._engine_busy:
+            return
         if on:
             if self.ctx.local:
                 return
             engine = self.ctx.engine or CollectorEngine(self.ctx.db, mode="app")
-            ok, msg = engine.start()
-            if ok:
-                self.ctx.set_engine(engine)
-                self._notify(msg, "success")
-            else:
-                info(self, "Não foi possível iniciar a coleta", msg)
+            self._engine_busy = True
+            self._notify("Iniciando a coleta neste computador…", "info")
+
+            def started(res):
+                self._engine_busy = False
+                ok, msg = res
+                if ok:
+                    self.ctx.set_engine(engine)
+                    self._notify(msg, "success")
+                else:
+                    info(self, "Não foi possível iniciar a coleta", msg)
+
+            def failed(exc):
+                self._engine_busy = False
+                info(self, "Não foi possível iniciar a coleta", error_text(exc), True)
+
+            run_bg(engine.start, on_ok=started, on_err=failed, long=True)
         else:
-            if self.ctx.engine:
+            engine = self.ctx.engine
+            if engine:
                 self.pages["diagnostics"].release_pause()
-                self.ctx.engine.stop("Parada pelo usuário.")
-                self.ctx.set_engine(None)
-                self._notify("Coleta parada neste computador.", "warning")
+                self.ctx.set_engine(None)        # a tela passa a ler do banco enquanto a coleta encerra
+                self._engine_busy = True
+
+                def stopped(_):
+                    self._engine_busy = False
+                    self._notify("Coleta parada neste computador.", "warning")
+
+                def failed(exc):
+                    self._engine_busy = False
+                    self._notify(f"Erro ao parar a coleta: {error_text(exc)}", "danger")
+
+                run_bg(engine.stop, "Parada pelo usuário.", on_ok=stopped, on_err=failed, long=True)
 
     # -- janela / bandeja ----------------------------------------------------------
 

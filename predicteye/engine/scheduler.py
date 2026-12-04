@@ -14,8 +14,13 @@ log = logging.getLogger(__name__)
 
 CURSOR_KEY = "scheduler.cursor"
 
-# submit(equipment_ids, action, source, origin) → None
-Submit = Callable[[list[int], str, str, str], None]
+# submit(equipment_ids, action, source, origin) → pedidos de comando (com .done/.ok/.message)
+Submit = Callable[[list[int], str, str, str], list]
+
+# Falhas que não adianta repetir (o comando nunca vai passar sem alguém mudar algo)
+NO_RETRY = ("não permitir", "somente monitoramento", "desativados nas Configurações", "não pertence",
+            "não está rodando")
+DUPLICATE = "Já existe um comando igual"
 EventFn = Callable[[str, str, str], None]  # level, kind, message
 
 
@@ -32,6 +37,10 @@ class ScheduleRunner:
         self._unsaved_pending: list[dict] = []
         self._memory_pending: list[dict] = []   # usado quando o banco está fora
         self._handled_ids: set[int] = set()      # evita repetir se não deu para marcar no banco
+        # Comandos de agendamento em andamento: os que falharem por comunicação são tentados de novo
+        self._inflight: list[dict] = []
+        self.retry_after_s = 30.0
+        self.max_attempts = 6
 
     def configure(self, schedules: list[Schedule], equipment: list[Equipment], settings: Settings) -> None:
         self.schedules = schedules
@@ -58,8 +67,54 @@ class ScheduleRunner:
         except Exception as exc:
             log.debug("Cursor do agendador não salvo (banco fora?): %s", exc)
 
+    def _track(self, reqs, action: str, source: str, origin: str, deadline: datetime) -> None:
+        if reqs:
+            self._inflight.append(dict(reqs=list(reqs), action=action, source=source, origin=origin,
+                                       deadline=deadline, attempts=1))
+
+    def _eq_name(self, eq_id: int) -> str:
+        e = next((x for x in self.equipment if x.id == eq_id), None)
+        return e.name if e else f"#{eq_id}"
+
+    def retry_failed(self, now: datetime | None = None) -> None:
+        """Tenta de novo os comandos de agendamento que falharam por comunicação (dentro da tolerância)."""
+        now = now or datetime.now()
+        keep = []
+        for job in self._inflight:
+            waiting = [r for r in job["reqs"] if not r.done.is_set()]
+            retry_ids, given_up = [], []
+            for r in job["reqs"]:
+                if not r.done.is_set() or r.ok:
+                    continue
+                msg = r.message or ""
+                if DUPLICATE in msg:
+                    continue                                  # o outro comando igual vai executar
+                if any(s in msg for s in NO_RETRY) or now >= job["deadline"] or job["attempts"] >= self.max_attempts:
+                    given_up.append(r)
+                elif r.executed_at and (now - r.executed_at).total_seconds() < self.retry_after_s:
+                    waiting.append(r)                         # espera um pouco antes de tentar de novo
+                else:
+                    retry_ids.append(r.equipment_id)
+            verb = ACTIONS[job["action"]].lower()
+            for r in given_up:
+                self.event("warning", "schedule",
+                           f"{job['origin']}: não foi possível {verb} \"{self._eq_name(r.equipment_id)}\" "
+                           f"({job['attempts']} tentativa(s)). Último erro: {r.message}")
+            if retry_ids:
+                job["attempts"] += 1
+                new = self.submit(retry_ids, job["action"], job["source"],
+                                  f"{job['origin']} (tentativa {job['attempts']})") or []
+                waiting += list(new)
+                self.event("info", "schedule", f"{job['origin']}: tentando de novo {verb} {len(retry_ids)} "
+                                               f"equipamento(s) (tentativa {job['attempts']}).")
+            job["reqs"] = waiting
+            if waiting:
+                keep.append(job)
+        self._inflight = keep
+
     def tick(self, now: datetime | None = None) -> None:
         now = (now or datetime.now()).replace(microsecond=0)
+        self.retry_failed(now)
         self._load_cursor(now)
         if self.cursor is None:
             self.cursor = now
@@ -94,7 +149,8 @@ class ScheduleRunner:
                 self.event("warning", "schedule", f"Agendamento '{sc.name}': nenhum equipamento ativo nos alvos.")
                 continue
             origin = f"Agendamento '{sc.name}'"
-            self.submit(ids, rule.action, "schedule", origin)
+            self._track(self.submit(ids, rule.action, "schedule", origin), rule.action, "schedule", origin,
+                        run.when + grace)
             self.event("info", "schedule",
                        f"Agendamento '{sc.name}': {ACTIONS[rule.action].lower()} {len(ids)} equipamento(s) "
                        f"({run.when:%H:%M}).")
@@ -163,6 +219,7 @@ class ScheduleRunner:
                     self.repo.set_pending_status(p["id"], status)
                 except Exception:
                     pass
+        grace = timedelta(minutes=max(1, self.settings.misfire_grace_min))
         for (action, origin), ids in groups.items():
-            self.submit(ids, action, "revert", origin)
+            self._track(self.submit(ids, action, "revert", origin), action, "revert", origin, now + grace)
             self.event("info", "schedule", f"{origin}: {ACTIONS[action].lower()} {len(ids)} equipamento(s).")

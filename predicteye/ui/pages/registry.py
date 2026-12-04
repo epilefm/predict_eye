@@ -563,6 +563,7 @@ class ProfileEditor(QWidget):
         self.r_fc = QComboBox()
         self.r_fc.addItem("05 · Escrever coil (liga/desliga)", 5)
         self.r_fc.addItem("06 · Escrever registrador", 6)
+        self.r_fc.addItem("16 · Escrever registradores (múltipla)", 16)
         self.r_addr = QSpinBox()
         self.r_addr.setRange(0, 65535)
         self.r_on = QSpinBox()

@@ -49,7 +49,7 @@ class Point:
 
 @dataclass
 class RelayWrite:
-    fc: int = 5            # 5 = escrever coil; 6 = escrever registrador
+    fc: int = 5            # 5 = escrever coil; 6 = escrever registrador; 16 = escrever registrador (múltipla)
     address: int = 0
     on_value: int = 1      # para fc 6: valor que liga; para fc 5: 1 = coil ON liga
     off_value: int = 0
@@ -139,16 +139,16 @@ class Profile:
             if not 0.1 <= self.nominal_pf <= 1.0:
                 errors.append("Fator de potência para o cálculo: use um valor entre 0,1 e 1.")
         if self.relay.enabled:
-            if self.relay.fc not in (5, 6):
-                errors.append("Comando do relé: use função 05 (coil) ou 06 (registrador).")
+            if self.relay.fc not in (5, 6, 16):
+                errors.append("Comando do relé: use função 05 (coil), 06 ou 16 (registrador).")
             if not 0 <= self.relay.address <= 65535:
                 errors.append("Comando do relé: endereço fora da faixa.")
-            if self.relay.fc == 6 and self.relay.on_value == self.relay.off_value:
+            if self.relay.fc in (6, 16) and self.relay.on_value == self.relay.off_value:
                 errors.append("Comando do relé: valores de ligar e desligar precisam ser diferentes.")
             if self.relay.unlock_enabled:
                 if not 0 <= self.relay.unlock_address <= 65535 or not 0 <= self.relay.unlock_value <= 65535:
                     errors.append("Destravar a escrita: endereço e valor devem estar entre 0 e 65535.")
-                if self.relay.fc == 6 and self.relay.unlock_address == self.relay.address:
+                if self.relay.fc in (6, 16) and self.relay.unlock_address == self.relay.address:
                     errors.append("Destravar a escrita: use um endereço diferente do endereço do comando.")
         return errors
 
@@ -184,12 +184,17 @@ def with_relay_command(profile: Profile, fc: int, address: int, on_value: int, o
                          unlock_enabled=unlock is not None, unlock_address=unlock[0] if unlock else 0,
                          unlock_value=unlock[1] if unlock else 1)
     rs = p.points.get("relay_state")
-    if fc == 6 and off_value == 0 and on_value != 0:
+    # Um retorno de verdade já mapeado (entrada discreta, bit/registrador de status) é mantido:
+    # mostra o estado MEDIDO, não o que foi mandado.
+    feedback = rs is not None and rs.enabled and (rs.fc == 2 or (rs.fc in (3, 4) and rs.address != address))
+    if feedback:
+        return p
+    if fc in (6, 16) and off_value == 0 and on_value != 0:
         p.points["relay_state"] = Point(fc=3, address=address, type="uint16")
-    elif fc == 5:
+    elif fc == 5 and on_value and not off_value:
         p.points["relay_state"] = Point(fc=1, address=address, type="bool")
-    elif rs is not None and rs.fc in (1, 2):
-        rs.enabled = False
+    elif rs is not None:
+        rs.enabled = False   # polaridade invertida ou leitura que o módulo não tem: sem leitura do estado
     return p
 
 

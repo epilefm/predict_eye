@@ -116,30 +116,44 @@ class MasterWorker(threading.Thread):
 
     def run(self) -> None:
         log.info("Worker iniciado: %s (%s)", self.master.name, self.master.address)
+        errors = 0
         try:
             while not self._stop_evt.is_set():
-                self._apply_config()
-                if self._paused:
-                    self._close()
-                    self._fail_pending_commands("Coleta deste master pausada para diagnóstico.")
-                    self._emit_master("paused", "Pausado para diagnóstico")
-                    self._wait(0.5)
-                    continue
-                self._process_commands()
-                now = time.monotonic()
-                if now >= self._next_poll:
-                    self._next_poll = now + max(1, self.settings.poll_interval_s)
-                    self._poll_cycle()
-                elif self._poll_now:
-                    self._poll_selected()
-                self._wait(min(0.25, max(0.0, self._next_poll - time.monotonic())))
-        except Exception:  # nunca deixa a thread morrer em silêncio
-            log.exception("Erro inesperado no worker do master %s", self.master.name)
-            self._emit_master("offline", "Erro interno no coletor (ver log)")
+                try:
+                    self._iteration()
+                    errors = 0
+                except Exception:  # um erro inesperado nunca para a coleta deste master
+                    errors += 1
+                    if errors <= 3 or errors % 50 == 0:
+                        log.exception("Erro inesperado no worker do master %s (%dª vez seguida); tentando de "
+                                      "novo em instantes", self.master.name, errors)
+                    try:
+                        self._close()
+                        self._emit_master("offline", "Erro interno no coletor (ver log). Tentando de novo…")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self._wait(min(30.0, 2.0 * errors))
         finally:
             self._fail_pending_commands("Coletor parado.")
             self._close()
             log.info("Worker encerrado: %s", self.master.name)
+
+    def _iteration(self) -> None:
+        self._apply_config()
+        if self._paused:
+            self._close()
+            self._fail_pending_commands("Coleta deste master pausada para diagnóstico.")
+            self._emit_master("paused", "Pausado para diagnóstico")
+            self._wait(0.5)
+            return
+        self._process_commands()
+        now = time.monotonic()
+        if now >= self._next_poll:
+            self._next_poll = now + max(1, self.settings.poll_interval_s)
+            self._poll_cycle()
+        elif self._poll_now:
+            self._poll_selected()
+        self._wait(min(0.25, max(0.0, self._next_poll - time.monotonic())))
 
     def _wait(self, seconds: float) -> None:
         if seconds > 0:

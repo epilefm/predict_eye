@@ -102,6 +102,7 @@ class StartupDialog(QDialog):
 
 def run_gui(demo: bool = False, tray: bool = False) -> int:
     setup_logging("app")
+    logsetup.cleanup_old_reports()
     set_app_user_model_id()
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
@@ -181,6 +182,7 @@ def run_gui(demo: bool = False, tray: bool = False) -> int:
     code = app.exec()
 
     log.info("Encerrando…")
+    win.hide()        # some na hora: encerrar a coleta pode levar alguns segundos (banco lento)
     ctx.snap_timer.stop()
     ctx.topo_timer.stop()
     if ctx.engine is not None:

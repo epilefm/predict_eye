@@ -189,6 +189,35 @@ Casos vistos na fábrica em 03/12/2026 (SMD-14, módulo único, RTU sobre TCP; l
 | O processo de administrador gravando onde não deve | Ele só aceita gravar o arquivo `escuta_*.jsonl` numa pasta existente. | `test_cli_only_writes_the_capture_file` |
 | Módulo do comando aprendido ainda não cadastrado | "Cadastre-o (Procurar na rede) e escute de novo". O botão de salvar fica desativado. | `LearnDialog._analyze` |
 
+## Revisão de robustez: travamentos, coleta e banco (1.8.0)
+
+Duas revisões: uma automática (código da 1.7.0) e uma manual (o app inteiro), procurando o que pudesse
+parar a coleta, congelar a tela ("não respondendo") ou crescer sem limite.
+
+| Situação | Antes | Agora | Teste |
+|---|---|---|---|
+| Erro inesperado num ciclo de coleta (dado estranho do módulo) | A coleta daquele master parava de vez (sem leitura e sem liga/desliga, inclusive agendado) até reiniciar o app | O erro vai para o log, a coleta espera alguns segundos e continua; um vigia recria qualquer coleta parada a cada 15 s | `test_robustez::test_unexpected_error_in_a_cycle_does_not_stop_collection`, `test_watchdog_revives_a_dead_collector` |
+| Desligar agendado que falha por comunicação (rede piscou, coleta pausada num diagnóstico) | Tentava uma vez só: o equipamento ficava ligado | Nova tentativa a cada 30 s dentro da tolerância; aviso em Eventos se não conseguir. Falhas que não adianta repetir (somente monitoramento, comandos bloqueados) não são repetidas | `test_failed_scheduled_command_is_retried_until_it_works`, `test_scheduled_off_survives_a_communication_glitch` |
+| SQL Server travado ou rede caída NO MEIO de uma consulta | Sem limite: a gravação (e junto os agendamentos) podia esperar para sempre | Cada consulta tem limite de 45 s; espera por conexão livre, 20 s | `test_every_sql_server_connection_gets_a_query_timeout` |
+| Banco lento atrasando agendamentos | Agendamentos e gravação na mesma linha de trabalho | Agendamentos numa linha própria | `test_engine::test_schedule_with_revert_and_misfire` |
+| Botão "Parar coleta" / "Iniciar coleta" com o banco lento | A janela congelava até ~20 s | Roda fora da tela; a janela continua respondendo | `MainWindow.set_engine` |
+| Fechar o app com o banco lento | Janela visível "não respondendo" enquanto a coleta encerrava | A janela some na hora; o encerramento continua por trás | `app.run_gui` |
+| PC com 2 ou 4 núcleos | Só 2–4 linhas de trabalho: uma escuta longa ou um "desligar linha" podiam deixar a tela sem atualizar | Mínimo de 8 linhas; trabalhos longos (descoberta, escuta, busca na rede, detectar slaves, desligar/ligar linha) em linha própria | `test_long_jobs_use_their_own_thread_and_the_pool_has_a_minimum` |
+| "Desligar linha" com a tela em outro PC | 2 consultas por segundo POR equipamento (46/s numa linha de 23) | Uma consulta por segundo para todos | `test_get_commands_in_one_query` |
+| Cliques rápidos em vários cartões | Uma consulta de histórico por clique | Só o último clique consulta (250 ms) | `DetailPanel.show_equipment` |
+| Escuta do sistema antigo numa fábrica grande | Gravava cada leitura: ~90 MB em 15 min e centenas de milhares de itens na tela | Leitura repetida só é gravada se mudar (ou a cada 30 s); memória da tela limitada | `test_repeated_reads_are_throttled_in_the_capture_file` |
+| Pacote estranho na rede durante a escuta | Derrubava a escuta inteira | Pacote ignorado | `test_odd_packets_never_crash_the_decoder` |
+| Placa de rede virtual (VPN/Hyper-V) | Impedia a escuta nas outras placas | Pulada, com aviso | `test_unusable_network_adapter_is_skipped` |
+| Contador de vida que o sistema antigo grava sozinho | Podia ser aprendido como o "comando" | Escritas periódicas são ignoradas; mais de um candidato → "confira" | `test_periodic_heartbeat_writes_are_not_taken_as_the_command` |
+| Sistema antigo que comanda pela função 16 | Era salvo como função 06 (o módulo podia recusar) | Mantém a 16 (agora suportada no comando) | `test_multi_register_write_keeps_function_16`, `test_function_16_command_reaches_the_module` |
+| Linha do arquivo de escuta lida pela metade | Perdida para sempre (o comando podia sumir) | Lida no próximo ciclo; leitura por partes | `test_read_events_keeps_partial_lines_and_bad_bytes_for_later` |
+| Respostas Modbus TCP fora de ordem | Endereço errado no resumo das leituras | Casadas pelo número da transação | `test_modbus_tcp_responses_out_of_order_are_matched_by_transaction` |
+| Escuta com a coleta rodando como serviço | Dizia que pausava, mas não pausava (e confundia as escritas do serviço com as do sistema antigo) | Avisa e não deixa começar até parar o serviço | `test_learn_dialog_blocks_when_collection_runs_elsewhere_and_detects_timeout` |
+| Escuta que acaba pelo tempo máximo | A tela ficava "Escutando…" com a coleta pausada | Avisa e devolve a coleta | idem |
+| Comando por coil com polaridade invertida | O estado aparecia ao contrário e todo comando "falhava" | Sem leitura do estado nesse caso (nunca ao contrário) | `test_relay_state_rules_when_saving_a_command` |
+| Salvar um comando com um retorno de relé já mapeado | O retorno real era trocado pelo eco do comando | O retorno real é mantido | idem |
+| Relatórios e escutas antigos | Acumulavam na pasta de logs para sempre | Apagados após 60 dias (os logs do app já são rotativos) | `test_old_reports_are_cleaned` |
+
 ## O que NÃO foi possível testar aqui
 
 - **Escuta passiva no PC real**: o "Aprender com o sistema antigo" foi testado com pacotes montados e com um

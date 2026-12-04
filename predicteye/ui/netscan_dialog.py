@@ -148,7 +148,7 @@ class NetworkScanDialog(QDialog):
             return netscan.scan_network(hosts, ports=ports, count_slaves=count, timeout=timeout, skip=skip,
                                         progress=bridge.progress.emit, cancelled=lambda: self._cancel)
 
-        run_bg(work, on_ok=self._done, on_err=self._failed)
+        run_bg(work, on_ok=self._done, on_err=self._failed, long=True)
 
     def _on_progress(self, done: int, total: int, text: str) -> None:
         if done >= total:

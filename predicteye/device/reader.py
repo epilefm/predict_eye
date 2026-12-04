@@ -111,6 +111,8 @@ def write_relay(client: ModbusClient, profile: Profile, slave_no: int, on: bool)
     if r.fc == 5:
         coil_value = bool(r.on_value) if on else bool(r.off_value)
         client.write_coil(unit, addr, coil_value)
+    elif r.fc == 16:
+        client.write_registers(unit, addr, [int(r.on_value if on else r.off_value)])
     else:
         client.write_register(unit, addr, int(r.on_value if on else r.off_value))
 

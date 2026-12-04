@@ -151,6 +151,7 @@ def test_remote_command_through_database(env):
 
 def test_schedule_with_revert_and_misfire(env):
     engine, repo, eqs = env["engine"], env["repo"], env["eqs"]
+    engine.auto_schedule = False   # o teste controla o relógio do agendador
     assert wait_for(lambda: eq_state(engine, eqs[0]) == "on")
     t = datetime.now().replace(second=0, microsecond=0) + timedelta(minutes=2)
     sc = Schedule(name="Teste revert", targets=[Target("equipment", eqs[0])],
@@ -159,6 +160,7 @@ def test_schedule_with_revert_and_misfire(env):
     engine.reload_now()
     assert wait_for(lambda: len(engine.scheduler.schedules) == 1, timeout=6)
     runner = engine.scheduler
+    runner._cursor_loaded = True
     runner.cursor = t - timedelta(seconds=30)
     runner.tick(t + timedelta(seconds=5))
     assert wait_for(lambda: eq_state(engine, eqs[0]) == "off", timeout=8)

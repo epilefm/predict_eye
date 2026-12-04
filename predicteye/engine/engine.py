@@ -46,6 +46,7 @@ class CollectorEngine:
         self.recorder = Recorder(self.repo)
         self.state = StateStore(self._event)
         self.scheduler = ScheduleRunner(self.repo, self._submit_group, self._sched_event)
+        self.auto_schedule = True   # testes que controlam o relógio desligam o agendador automático
         self.workers: dict[int, MasterWorker] = {}
         self.settings = Settings()
         self.lines: list[Line] = []
@@ -91,7 +92,8 @@ class CollectorEngine:
         self.lease_lost = False
         self.started_at = datetime.now()
         self._event("info", "system", f"Coleta iniciada em {self.host} ({'serviço' if self.mode == 'service' else 'app'}).")
-        for target, name in ((self._housekeeping_loop, "housekeeping"), (self._dispatch_loop, "dispatcher")):
+        for target, name in ((self._housekeeping_loop, "housekeeping"), (self._dispatch_loop, "dispatcher"),
+                             (self._scheduler_loop, "agendador")):
             t = threading.Thread(target=target, name=name, daemon=True)
             t.start()
             self._threads.append(t)
@@ -173,6 +175,13 @@ class CollectorEngine:
             else:
                 w.update_config(m, profile, eqs, self.settings)
 
+    def _revive_workers(self) -> None:
+        """Vigia: recria a coleta de qualquer master cuja thread tenha parado."""
+        dead = [mid for mid, w in self.workers.items() if not w.is_alive() and not self._stop.is_set()]
+        if dead:
+            log.warning("Coleta de %d master(s) tinha parado; reiniciando.", len(dead))
+            self._sync_workers()
+
     def reload_now(self) -> None:
         self._config_rev = -1
 
@@ -216,8 +225,8 @@ class CollectorEngine:
             self._enqueue(req)
         return reqs
 
-    def _submit_group(self, equipment_ids: list[int], action: str, source: str, origin: str) -> None:
-        self.request_command(equipment_ids, action, source, origin, requested_by="Agendador")
+    def _submit_group(self, equipment_ids: list[int], action: str, source: str, origin: str) -> list[CommandRequest]:
+        return self.request_command(equipment_ids, action, source, origin, requested_by="Agendador")
 
     def _enqueue(self, req: CommandRequest) -> None:
         key = (req.equipment_id, req.action)
@@ -319,8 +328,17 @@ class CollectorEngine:
     # Rotina de manutenção (heartbeat, recarga, comandos remotos, agendador)
     # =====================================================================
 
+    def _scheduler_loop(self) -> None:
+        """Agendamentos numa linha própria: banco lento ou fora do ar na gravação das leituras não
+        atrasa um desligamento programado."""
+        while True:
+            if self.auto_schedule:
+                self._safe(self.scheduler.tick)
+            if self._stop.wait(5.0):
+                break
+
     def _housekeeping_loop(self) -> None:
-        next_beat = next_cfg = next_remote = next_sched = next_live = next_flush = 0.0
+        next_beat = next_cfg = next_remote = next_live = next_flush = next_watch = 0.0
         next_purge = time.monotonic() + 60
         while not self._stop.wait(0.2):
             now = time.monotonic()
@@ -336,9 +354,6 @@ class CollectorEngine:
                 if now >= next_remote:
                     next_remote = now + 1
                     self._safe(self._claim_remote)
-                if now >= next_sched:
-                    next_sched = now + 5
-                    self._safe(self.scheduler.tick)
                 if now >= next_live:
                     next_live = now + 5
                     self.recorder.close_due_windows()
@@ -346,6 +361,9 @@ class CollectorEngine:
                 if now >= next_flush:
                     next_flush = now + 2
                     self.recorder.flush()
+                if now >= next_watch:
+                    next_watch = now + 15
+                    self._safe(self._revive_workers)
                 if now >= next_purge:
                     next_purge = now + 6 * 3600
                     self._safe(lambda: self.repo.purge_old(self.settings.retention_days))
