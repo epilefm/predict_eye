@@ -256,7 +256,10 @@ class RegistryPage(QWidget):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
-        bar.addWidget(button("Novo master", "primary", self._new_master, icon_name="plus"))
+        bar.addWidget(button("Procurar na rede", "primary", self.scan_network,
+                             "Acha os módulos da rede (IP, porta, protocolo e slaves) e cadastra tudo de uma vez.",
+                             icon_name="search"))
+        bar.addWidget(button("Novo master", None, self._new_master, icon_name="plus"))
         bar.addSpacing(12)
         self.m_edit = button("Editar", None, self._edit_master, icon_name="pencil")
         self.m_scan = button("Detectar slaves", None, self._scan_master,
@@ -345,6 +348,16 @@ class RegistryPage(QWidget):
                            timeout_ms=dlg.master.timeout_ms)
                 if m.id and ScanDialog(self, self.ctx, m).exec():
                     self._after_save()
+
+    def scan_network(self) -> None:
+        from ..netscan_dialog import NetworkScanDialog
+
+        if not self.ctx.topo.profiles:
+            info(self, "Sem perfil", "Nenhum perfil de comunicação encontrado. Reabra o app.", True)
+            return
+        self.tabs.setCurrentIndex(1)   # aba "Módulos master"
+        if NetworkScanDialog(self, self.ctx).exec():
+            self._after_save()
 
     def _edit_master(self) -> None:
         m = self.ctx.topo.master(self._sel_master())

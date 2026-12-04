@@ -163,6 +163,17 @@ Casos vistos na fábrica em 03/12/2026 (SMD-14, módulo único, RTU sobre TCP; l
 | Pico esporádico enorme fazia um registrador "cair a zero ao desligar" | A regra de queda usa o valor típico ligado (percentil 75), não a média. | idem |
 | Conferência do mapa: "o endereço 48 não existe" só porque a primeira rodada falhou | Rodadas que falharam são puladas; "não existe" só quando nenhuma rodada leu o endereço. | idem |
 
+## Procurar módulos na rede (1.6.0)
+
+| Situação | Comportamento | Teste |
+|---|---|---|
+| Instalar sem o ezTCP Manager | "Procurar na rede" acha os módulos (portas comuns: 502, 1470, 4001, 5000, 8000, 10001), detecta o protocolo e os slaves e cadastra linhas, masters e equipamentos. Só lê. | `test_netscan::test_scan_finds_modules_protocol_and_slaves`, `test_dialog_registers_lines_masters_and_equipment` |
+| Master já cadastrado (a coleta pode estar conectada nele) | Não é nem conectado durante a busca: aparece como "já cadastrado". | `test_scan_skips_masters_already_registered` |
+| Porta aberta que não é Modbus (ou ocupada por outro programa) | "porta aberta, mas não respondeu Modbus (ou está ocupada por outro programa)". Não é cadastrada. | `test_open_port_that_is_not_modbus_is_reported` |
+| Faixa digitada errada ou grande demais | Mensagem com exemplos (192.168.20.1-254, 192.168.20.0/24). Limite de 4.096 endereços. | `test_parse_range_formats_and_errors` |
+| Dois módulos com o mesmo nome no padrão | Recusa e pede {ip} ou {final} no nome. | `NetworkScanDialog._save` |
+| Módulo ocupado pelo sistema antigo | Não aparece. A tela avisa para fechar o sistema antigo e procurar de novo. | texto da tela |
+
 ## O que NÃO foi possível testar aqui
 
 - **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido. A descoberta

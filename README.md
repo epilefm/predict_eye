@@ -32,7 +32,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.5.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.6.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -52,8 +52,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.5.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.5.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.6.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.6.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -61,6 +61,15 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 Na primeira abertura, o app pergunta onde guardar os dados (SQL Server ou arquivo local de teste).
 
 ## Primeiros passos
+
+**Mais rápido:** *Cadastro → Masters → Procurar na rede*. O app varre a rede deste PC (ex.:
+192.168.20.1–254) e acha os módulos: IP, porta, protocolo (TCP ou RTU sobre TCP) e quais slaves
+respondem. Marque os que quer e ele cadastra as linhas, os masters e os equipamentos de uma vez, sem
+precisar do ezTCP Manager. No nome, `{final}` vira o último número do IP (`SMD-{final}` → SMD-214). Os
+masters já cadastrados não são tocados. Se faltar algum módulo, o sistema antigo pode estar conectado
+nele (o módulo aceita uma conexão por vez).
+
+Passo a passo manual:
 
 1. **Configurações → Banco de dados**: use *Localizar no PC/rede* para achar o SQL Server e
    *Criar banco* para criar um banco próprio (ex.: `PredictEye`).
@@ -229,6 +238,11 @@ proprietário. Nesse caso a captura do caminho 4 é necessária para escrever um
 camada `device/` foi feita para isso.
 
 ## ezTCP Manager
+
+Para instalar não é preciso mais: o "Procurar na rede" acha os módulos, a porta e o protocolo. O ezTCP
+Manager só continua necessário para **trocar o IP** de um módulo (raro), porque o protocolo de
+configuração da Sollae não é público e um erro deixaria o módulo inacessível.
+
 
 O ezTCP (Sollae) é a placa de rede dentro do master. O ezTCP Manager serve só para mudar a
 configuração de **rede** dessa placa (IP, máscara, gateway, porta). Não é necessário no dia a dia.

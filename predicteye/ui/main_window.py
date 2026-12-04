@@ -263,7 +263,9 @@ class MainWindow(QMainWindow):
         self.go(key)
         if arg is None:
             return
-        if key == "registry":
+        if key == "registry" and arg == "scan":
+            QTimer.singleShot(0, self.pages["registry"].scan_network)
+        elif key == "registry":
             QTimer.singleShot(0, lambda: self.pages["registry"].edit_equipment(arg))
         elif key == "diagnostics":
             self.pages["diagnostics"].select_master(arg)

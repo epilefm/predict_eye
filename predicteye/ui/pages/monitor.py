@@ -644,14 +644,15 @@ class MonitorPage(QWidget):
         steps = [
             ("Conecte o banco de dados", "Em Configurações → Banco de dados. O SQL Server do PC servidor ou um arquivo local para testes.",
              "Abrir configurações", "settings"),
-            ("Cadastre as linhas de produção", "Em Cadastro, crie uma linha para cada linha física (ex.: Linha 01).",
+            ("Procure os módulos na rede", "O app acha os módulos (IP, porta, protocolo e slaves) e cadastra as "
+             "linhas, os masters e os equipamentos de uma vez. Não precisa do ezTCP Manager.",
+             "Procurar na rede", "scan"),
+            ("Descubra o mapa", "Em Diagnóstico → Descobrir mapa: o app reconhece consumo, corrente e temperatura "
+             "comparando o equipamento ligado e desligado.", "Abrir diagnóstico", "diagnostics"),
+            ("Teste o liga/desliga", "Em Diagnóstico → passo 5: o app envia o comando, pergunta se o equipamento "
+             "obedeceu e salva no perfil (ou desfaz).", "Abrir diagnóstico", "diagnostics"),
+            ("Dê nomes", "Em Cadastro, renomeie as linhas e os equipamentos como são conhecidos na fábrica.",
              "Abrir cadastro", "registry"),
-            ("Cadastre o módulo master", "Informe o IP que aparece no visor do master e a porta. Use 'Testar conexão'.",
-             "Abrir cadastro", "registry"),
-            ("Detecte os equipamentos", "No master cadastrado, clique em 'Detectar slaves': o app pergunta a cada número de 1 a 40.",
-             "Abrir cadastro", "registry"),
-            ("Confirme o mapa de registradores", "No Diagnóstico, compare os valores lidos com o visor/medição real antes de usar em produção.",
-             "Abrir diagnóstico", "diagnostics"),
         ]
         for i, (title, text, action, page) in enumerate(steps, 1):
             row = QHBoxLayout()
@@ -665,7 +666,11 @@ class MonitorPage(QWidget):
             col.addWidget(label(title, "FieldLabel"))
             col.addWidget(label(text, "Help", wrap=True))
             row.addLayout(col, 1)
-            row.addWidget(button(action, None, lambda _=False, p=page: self.go_to.emit(p, None)))
+            if page == "scan":
+                row.addWidget(button(action, "primary", lambda _=False: self.go_to.emit("registry", "scan"),
+                                     icon_name="search"))
+            else:
+                row.addWidget(button(action, None, lambda _=False, p=page: self.go_to.emit(p, None)))
             lay.addLayout(row)
         return frame
 
