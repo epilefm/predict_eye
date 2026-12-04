@@ -32,7 +32,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.6.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.7.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -52,8 +52,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.6.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.6.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.7.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.7.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -111,6 +111,19 @@ valores atuais desses endereços e pergunta se o equipamento obedeceu:
 - **Não → Desfazer** devolve os valores originais (inclusive a trava);
 - **Sim → Salvar no perfil**: o Monitoramento e os agendamentos passam a usar esse comando. Quando o
   comando é por registrador (função 06), o próprio registrador vira a leitura do estado do relé.
+
+**Aprender com o sistema antigo (sem Wireshark nem Modbus Poll):** se o Predict Eye estiver no mesmo PC do
+sistema antigo, em *Diagnóstico → passo 5 → "Aprender com o sistema antigo…"*:
+1. clique em Começar (o Windows pede permissão de administrador, exigência dele para escutar a rede);
+2. **desligue** um equipamento pelo sistema antigo e clique em "Já desliguei";
+3. **ligue** o mesmo equipamento pelo sistema antigo e clique em "Já liguei".
+
+O app só **escuta** (não envia nada) e compara o que o sistema antigo gravou nas duas vezes. O
+resultado é o comando exato (trava de escrita, endereço, valor de ligar e de desligar), que é salvo no
+perfil com um clique. Ele também mostra o que o sistema antigo lê de cada módulo (endereços e valores),
+o que ajuda a montar o mapa das medidas. Durante o aprendizado, a coleta do Predict Eye fica pausada,
+para o sistema antigo conseguir falar com os módulos. Tudo o que foi escutado fica em
+`logs\escuta_*.jsonl`. Se aparecer um aviso do Firewall do Windows, clique em "Permitir".
 
 **Um perfil por tipo de módulo:** a linha 13 (master + slaves) e as linhas de módulo único têm mapas
 diferentes. Use *Cadastro → Perfis → "Usar em vários masters…"* para escolher, de uma vez, quais masters

@@ -169,6 +169,30 @@ class Profile:
         return cls(points=points, relay=relay, **_known(cls, d))
 
 
+def with_relay_command(profile: Profile, fc: int, address: int, on_value: int, off_value: int,
+                       unlock: tuple[int, int] | None = None) -> Profile:
+    """Cópia do perfil com o comando de liga/desliga confirmado (teste guiado ou aprendido).
+
+    Comando por registrador (06) com 0 = desligado: o próprio registrador vira a leitura do estado.
+    Leitura do estado em coil/entrada discreta num módulo que manda por registrador é desligada
+    (esses módulos costumam não ter a função 01/02, e a leitura falharia).
+    """
+    import copy
+
+    p = copy.deepcopy(profile)
+    p.relay = RelayWrite(fc=fc, address=address, on_value=on_value, off_value=off_value, enabled=True,
+                         unlock_enabled=unlock is not None, unlock_address=unlock[0] if unlock else 0,
+                         unlock_value=unlock[1] if unlock else 1)
+    rs = p.points.get("relay_state")
+    if fc == 6 and off_value == 0 and on_value != 0:
+        p.points["relay_state"] = Point(fc=3, address=address, type="uint16")
+    elif fc == 5:
+        p.points["relay_state"] = Point(fc=1, address=address, type="bool")
+    elif rs is not None and rs.fc in (1, 2):
+        rs.enabled = False
+    return p
+
+
 def _known(klass, data: dict) -> dict:
     names = set(klass.__dataclass_fields__.keys()) - {"points", "relay"}
     return {k: v for k, v in data.items() if k in names}

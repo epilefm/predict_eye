@@ -6,6 +6,7 @@
     PredictEye.exe --servico    → só a coleta, sem janela (tarefa do Windows no PC servidor)
     PredictEye.exe --verificar  → confere a instalação e grava logs/verificacao.txt
     PredictEye.exe --versao     → mostra a versão
+    PredictEye.exe --escutar …  → escuta o sistema antigo (aberto pelo app, como administrador)
 
 No código-fonte: python -m predicteye [opção]
 """
@@ -29,6 +30,12 @@ def main(argv: list[str] | None = None) -> int:
         from .selfcheck import run_selfcheck
 
         return run_selfcheck()
+    if "--escutar" in argv:
+        # aprender com o sistema antigo: escuta passiva (processo de administrador)
+        from .device.learn import capture_cli
+
+        idx = argv.index("--escutar")
+        return capture_cli(argv[idx + 1:idx + 5])
     if "--tarefa" in argv:
         from .autostart import run_task_helper
 

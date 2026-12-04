@@ -245,6 +245,11 @@ class DiagnosticsPage(QWidget):
         prow.addWidget(self.b_off)
         prow.addWidget(self.b_on)
         l4.addLayout(prow)
+        lrow = QHBoxLayout()
+        lrow.addWidget(label("Não sabe o comando? O app pode copiar o do sistema antigo (rodando neste PC).", "Muted"))
+        lrow.addWidget(button("Aprender com o sistema antigo…", None, self._learn, icon_name="activity"))
+        lrow.addStretch(1)
+        l4.addLayout(lrow)
         self.out4 = label("", "Help", wrap=True)
         l4.addWidget(self.out4)
         self.ask = QWidget()
@@ -518,6 +523,17 @@ class DiagnosticsPage(QWidget):
 
     # -- 4 ------------------------------------------------------------------
 
+    def _learn(self) -> None:
+        from ..learn_dialog import LearnDialog
+
+        self.release_pause()
+        dlg = LearnDialog(self, self.ctx)
+        dlg.exec()
+        if dlg.saved:
+            self._master_chosen()   # mostra o comando salvo nos campos do teste
+            self.out4.setText("✔ Comando aprendido e salvo no perfil. Teste com \"Enviar DESLIGAR\" acima ou pelo "
+                              "Monitoramento.")
+
     def _preset_lock_runstop(self) -> None:
         self.w_fc.setCurrentIndex(self.w_fc.findData(6))
         self.w_addr.setValue(1)
@@ -663,22 +679,13 @@ class DiagnosticsPage(QWidget):
         m = self.ctx.topo.master(lt["master_id"]) if lt else None
         if not lt or not m:
             return
-        import copy as _copy
+        from ...device.profile import with_relay_command
 
-        from ...device.profile import Point, RelayWrite
-
-        prof = _copy.deepcopy(self.ctx.topo.profile(m.profile_id))
-        if prof is None:
+        base = self.ctx.topo.profile(m.profile_id)
+        if base is None:
             return
-        prof.relay = RelayWrite(fc=lt["fc"], address=lt["addr"], on_value=lt["on_value"], off_value=lt["off_value"],
-                                enabled=True, unlock_enabled=lt["unlock"], unlock_address=lt["u_addr"],
-                                unlock_value=lt["u_val"])
-        rs = prof.points.get("relay_state")
-        if lt["fc"] == 6 and lt["off_value"] == 0 and lt["on_value"] != 0:
-            # o próprio registrador do comando mostra o estado (0 = desligado)
-            prof.points["relay_state"] = Point(fc=3, address=lt["addr"], type="uint16")
-        elif rs is not None and rs.fc in (1, 2):
-            rs.enabled = False   # este módulo não tem coils: a leitura falharia
+        prof = with_relay_command(base, lt["fc"], lt["addr"], lt["on_value"], lt["off_value"],
+                                  (lt["u_addr"], lt["u_val"]) if lt["unlock"] else None)
         used = [x.name for x in self.ctx.topo.masters if x.profile_id == m.profile_id]
         if len(used) > 1 and not confirm(self, "Salvar no perfil",
                                          f"O perfil \"{prof.name}\" é usado por {len(used)} masters "

@@ -174,8 +174,26 @@ Casos vistos na fábrica em 03/12/2026 (SMD-14, módulo único, RTU sobre TCP; l
 | Dois módulos com o mesmo nome no padrão | Recusa e pede {ip} ou {final} no nome. | `NetworkScanDialog._save` |
 | Módulo ocupado pelo sistema antigo | Não aparece. A tela avisa para fechar o sistema antigo e procurar de novo. | texto da tela |
 
+## Aprender com o sistema antigo (1.7.0)
+
+| Situação | Comportamento | Teste |
+|---|---|---|
+| Descobrir o comando sem gravar nada no módulo | Escuta passiva (soquete "raw" do Windows) dos pedidos do sistema antigo. O desligar e o ligar são comparados: o endereço gravado com valores diferentes é o comando, e o gravado igual antes dele é a trava. | `test_learn::test_learn_unlock_plus_run_stop`, `test_learn_dialog_end_to_end_with_simulated_old_system` |
+| Modbus TCP ou RTU sobre TCP, vários quadros no mesmo pacote, coil (05), escrita múltipla (15/16) | Tudo decodificado. Quadro RTU com CRC errado é descartado. | `test_decode_*`, `test_garbage_and_other_ports_are_ignored` |
+| Só o eco do módulo foi visto (a escuta não pegou o pedido) | O eco da escrita (05/06) traz o endereço e o valor: basta para aprender. | `test_learn_ignores_other_equipment_and_nothing_seen` |
+| Outros equipamentos comandados ao mesmo tempo | Vale o (master, slave) que mais recebeu escritas ao desligar. | idem |
+| Só desligou (pulou o ligar) | O comando sai do desligar. O valor de ligar é deduzido e marcado "confira com o teste do passo 5". | `test_learn_coil_command_and_only_off` |
+| Sem permissão de administrador / aviso do UAC recusado | "A escuta precisa de permissão de administrador" ou "A permissão de administrador foi recusada". Nada é alterado. | `test_capture_without_admin_explains_it`, `test_learn_dialog_reports_capture_error` |
+| Firewall bloqueando, ou sistema antigo parado | Contadores ao vivo (pacotes vistos, mensagens Modbus) e dica do que conferir depois de 12 s. | `LearnDialog._update_hint` |
+| Coleta do Predict Eye ocupando a conexão do módulo | A coleta de todos os masters fica pausada durante o aprendizado e volta sozinha (inclusive se a janela for fechada). | `test_learn_dialog_end_to_end_with_simulated_old_system` |
+| O processo de administrador gravando onde não deve | Ele só aceita gravar o arquivo `escuta_*.jsonl` numa pasta existente. | `test_cli_only_writes_the_capture_file` |
+| Módulo do comando aprendido ainda não cadastrado | "Cadastre-o (Procurar na rede) e escute de novo". O botão de salvar fica desativado. | `LearnDialog._analyze` |
+
 ## O que NÃO foi possível testar aqui
 
+- **Escuta passiva no PC real**: o "Aprender com o sistema antigo" foi testado com pacotes montados e com um
+  sistema antigo simulado. A escuta de verdade exige administrador e uma placa de rede real, o que não dá para
+  testar aqui. Na fábrica, os contadores ao vivo mostram na hora se ela está funcionando.
 - **Hardware real WYES**: o mapa de registradores é uma suposição até ser conferido. A descoberta
   automática foi testada contra simuladores com vários mapas diferentes. No módulo real, o relatório
   `logs\descoberta_*.txt` mostra exatamente o que foi lido, se algo não for reconhecido.
