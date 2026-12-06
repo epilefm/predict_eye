@@ -155,6 +155,11 @@ class WyesSimulator:
             self._write_values(s)
 
     def _write_values(self, s: SimSlave) -> None:
+        # equipamento com uma medição de corrente por fase: a corrente se divide entre elas
+        phases = [k for k in ("current", "current_2", "current_3")
+                  if self.profile.points.get(k) is not None and self.profile.points[k].enabled]
+        weights = {"current": 1.0, "current_2": 0.95, "current_3": 1.05}   # fases um pouco desequilibradas
+        total_w = sum(weights[k] for k in phases) or 1.0
         values = {
             "voltage": s.voltage_v,
             "current": s.current_a,
@@ -163,6 +168,9 @@ class WyesSimulator:
             "temperature": s.temp_c,
             "power_factor": s.pf,
         }
+        if len(phases) > 1:
+            for k in phases:
+                values[k] = s.current_a * weights[k] / total_w * self.rand.uniform(0.98, 1.02)
         unit = self.profile.unit_for(s.slave_no)
         mem = self.server.unit(unit)
         with mem.lock:

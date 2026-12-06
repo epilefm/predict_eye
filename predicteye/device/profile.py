@@ -16,11 +16,22 @@ from ..modbus.codec import DATA_TYPES, WORD_ORDERS, register_count
 MEASUREMENTS: dict[str, tuple[str, str]] = {
     "voltage": ("Tensão", "V"),
     "current": ("Corrente", "A"),
+    "current_2": ("Corrente — medição 2", "A"),
+    "current_3": ("Corrente — medição 3", "A"),
     "power": ("Potência", "W"),
     "energy": ("Energia acumulada", "kWh"),
     "temperature": ("Temperatura", "°C"),
     "power_factor": ("Fator de potência", ""),
     "relay_state": ("Estado do relé", "liga/desliga"),
+}
+
+# Equipamentos trifásicos (ex.: forno) têm uma medição de corrente por fase. A corrente do equipamento
+# é a SOMA das medições configuradas.
+CURRENT_KEYS = ("current", "current_2", "current_3")
+
+ADDRESS_BASES = {
+    0: "Começa em 0 (padrão do protocolo Modbus)",
+    1: "Começa em 1 (manual, sistema antigo, Modbus Poll \"base 1\")",
 }
 
 FUNCTION_LABELS = {
@@ -81,6 +92,12 @@ class Profile:
     power_from_current: bool = False
     nominal_voltage_v: float = 220.0
     nominal_pf: float = 1.0
+    # Equipamento trifásico: no cálculo pela corrente, a tensão é a ENTRE FASES e
+    # potência = √3 × tensão × média das correntes × FP.
+    three_phase: bool = False
+    # Numeração dos endereços digitados neste perfil. 0 = a do protocolo (o que vai no pacote).
+    # 1 = a dos manuais e de muitos programas ("registrador 1" = endereço 0 do protocolo).
+    address_base: int = 0
 
     # -- endereçamento -----------------------------------------------------
 
@@ -90,9 +107,25 @@ class Profile:
         return slave_no + self.unit_offset
 
     def address_for(self, slave_no: int, address: int) -> int:
+        """Endereço do perfil (na numeração do perfil) → endereço que vai no pacote Modbus."""
+        base = self.address_base if self.address_base in (0, 1) else 0
         if self.addressing == "block":
-            return address + (slave_no - 1) * self.block_stride
-        return address
+            return address - base + (slave_no - 1) * self.block_stride
+        return address - base
+
+    def from_wire(self, slave_no: int, wire_address: int) -> int:
+        """O contrário de address_for: endereço do pacote → número a guardar no perfil."""
+        return wire_address - self.address_for(slave_no, 0)
+
+    def slave_for_unit(self, unit: int) -> int:
+        """Número do slave a partir do Unit ID (no modo bloco o Unit ID não diz o slave: usa o 1)."""
+        if self.addressing == "block":
+            return 1
+        return max(1, unit - self.unit_offset)
+
+    def current_keys(self) -> list[str]:
+        """As medições de corrente ativas (1 a 3)."""
+        return [k for k in CURRENT_KEYS if k in self.points and self.points[k].enabled]
 
     def active_points(self) -> dict[str, Point]:
         return {k: p for k, p in self.points.items() if p.enabled}
@@ -114,12 +147,22 @@ class Profile:
             errors.append("No modo bloco, informe quantos registradores cada slave ocupa.")
         if not 0 <= self.fixed_unit <= 247:
             errors.append("Unit ID fixo deve estar entre 0 e 247.")
+        if self.address_base not in (0, 1):
+            errors.append("Numeração dos endereços: use 0 ou 1.")
+        base = self.address_base if self.address_base in (0, 1) else 0
+        lo, hi = base, 65535 + base
+
+        def bad_addr(a: int) -> bool:
+            return not lo <= a <= hi
+
         for key, p in self.points.items():
             label = MEASUREMENTS.get(key, (key, ""))[0]
             if p.fc not in (1, 2, 3, 4):
                 errors.append(f"{label}: função de leitura inválida.")
-            if not 0 <= p.address <= 65535:
-                errors.append(f"{label}: endereço fora da faixa 0–65535.")
+            if p.enabled and bad_addr(p.address):
+                errors.append(f"{label}: endereço fora da faixa {lo}–{hi}"
+                              + (" (na numeração que começa em 1 não existe o endereço 0)." if base and p.address == 0
+                                 else "."))
             if p.fc in (3, 4) and p.type not in DATA_TYPES:
                 errors.append(f"{label}: tipo de dado inválido.")
             if p.fc in (3, 4) and p.type == "bool":
@@ -131,8 +174,7 @@ class Profile:
             if key != "relay_state" and p.fc in (1, 2):
                 errors.append(f"{label}: grandezas numéricas precisam de registradores (função 03 ou 04).")
         if self.power_from_current:
-            cur = self.points.get("current")
-            if cur is None or not cur.enabled:
+            if not self.current_keys():
                 errors.append("Para calcular a potência pela corrente, ative a leitura da corrente.")
             if not 1 <= self.nominal_voltage_v <= 1000:
                 errors.append("Tensão da rede para o cálculo: use um valor entre 1 e 1000 V (ex.: 220).")
@@ -141,13 +183,13 @@ class Profile:
         if self.relay.enabled:
             if self.relay.fc not in (5, 6, 16):
                 errors.append("Comando do relé: use função 05 (coil), 06 ou 16 (registrador).")
-            if not 0 <= self.relay.address <= 65535:
-                errors.append("Comando do relé: endereço fora da faixa.")
+            if bad_addr(self.relay.address):
+                errors.append(f"Comando do relé: endereço fora da faixa {lo}–{hi}.")
             if self.relay.fc in (6, 16) and self.relay.on_value == self.relay.off_value:
                 errors.append("Comando do relé: valores de ligar e desligar precisam ser diferentes.")
             if self.relay.unlock_enabled:
-                if not 0 <= self.relay.unlock_address <= 65535 or not 0 <= self.relay.unlock_value <= 65535:
-                    errors.append("Destravar a escrita: endereço e valor devem estar entre 0 e 65535.")
+                if bad_addr(self.relay.unlock_address) or not 0 <= self.relay.unlock_value <= 65535:
+                    errors.append(f"Destravar a escrita: endereço entre {lo} e {hi}; valor entre 0 e 65535.")
                 if self.relay.fc in (6, 16) and self.relay.unlock_address == self.relay.address:
                     errors.append("Destravar a escrita: use um endereço diferente do endereço do comando.")
         return errors
@@ -170,9 +212,11 @@ class Profile:
 
 
 def with_relay_command(profile: Profile, fc: int, address: int, on_value: int, off_value: int,
-                       unlock: tuple[int, int] | None = None) -> Profile:
+                       unlock: tuple[int, int] | None = None, slave_no: int = 1) -> Profile:
     """Cópia do perfil com o comando de liga/desliga confirmado (teste guiado ou aprendido).
 
+    `address` e o endereço de `unlock` são os do PACOTE (como o teste mandou ou a escuta viu);
+    aqui viram a numeração do perfil (ex.: +1 num perfil que numera a partir de 1).
     Comando por registrador (06) com 0 = desligado: o próprio registrador vira a leitura do estado.
     Leitura do estado em coil/entrada discreta num módulo que manda por registrador é desligada
     (esses módulos costumam não ter a função 01/02, e a leitura falharia).
@@ -180,8 +224,11 @@ def with_relay_command(profile: Profile, fc: int, address: int, on_value: int, o
     import copy
 
     p = copy.deepcopy(profile)
+    address = p.from_wire(slave_no, address)
+    if unlock is not None:
+        unlock = (p.from_wire(slave_no, unlock[0]), unlock[1])
     p.relay = RelayWrite(fc=fc, address=address, on_value=on_value, off_value=off_value, enabled=True,
-                         unlock_enabled=unlock is not None, unlock_address=unlock[0] if unlock else 0,
+                         unlock_enabled=unlock is not None, unlock_address=unlock[0] if unlock else p.address_base,
                          unlock_value=unlock[1] if unlock else 1)
     rs = p.points.get("relay_state")
     # Um retorno de verdade já mapeado (entrada discreta, bit/registrador de status) é mantido:

@@ -41,7 +41,7 @@ from ..modbus.client import (
     ModbusTimeout,
 )
 from ..modbus.codec import decode, register_count
-from .profile import MEASUREMENTS, Point, Profile
+from .profile import CURRENT_KEYS, MEASUREMENTS, Point, Profile
 
 REG_FCS = (3, 4)
 BIT_FCS = (1, 2)
@@ -65,6 +65,9 @@ FLOAT_SCALES = {
     "temperature": (1.0,),
     "power_factor": (1.0,),
 }
+for _k in ("current_2", "current_3"):   # as outras fases usam as escalas da corrente
+    INT_SCALES[_k] = INT_SCALES["current"]
+    FLOAT_SCALES[_k] = FLOAT_SCALES["current"]
 PRIOR_I = {0.01: 3.0, 0.001: 2.0, 0.1: 2.0, 1.0: 1.0}
 PRIOR_P = {1.0: 3.0, 0.1: 2.0, 10.0: 1.0, 0.01: 1.0, 1000.0: 1.0}
 
@@ -505,6 +508,8 @@ class DiscoveryResult:
     off_effective: bool | None       # None = não houve leitura com o equipamento desligado
     messages: list[str]
     capture: Capture
+    three_phase: bool = False         # achou 3 medições de corrente (uma por fase)
+    address_base: int = 0             # numeração dos endereços nas sugestões (a do perfil)
 
     @property
     def found_consumption(self) -> bool:
@@ -770,6 +775,14 @@ def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: fl
             if not opts:
                 continue
             prior, sI, sP, pf = max(opts)
+            if both_drop and _same_kind(I, P) and abs(I.address - P.address) <= PHASE_SPAN and _similar(I, P):
+                # Três medições iguais lado a lado = as correntes das 3 fases, não corrente × potência.
+                # (No 127 V corrente e potência têm números parecidos; aí o terceiro é o fator de potência.)
+                third = [Z for Z in loads if Z is not I and Z is not P and Z.dropped and _same_kind(Z, I)
+                         and abs(Z.address - I.address) <= PHASE_SPAN and abs(Z.address - P.address) <= PHASE_SPAN
+                         and _similar(I, Z) and _similar(P, Z) and not _overlap(Z, I) and not _overlap(Z, P)]
+                if third and not any(_looks_like_pf(Z, pf) for Z in third):
+                    continue
             score = (3.0 + 0.2 * prior + (1.5 if both_drop else 0) + (0.3 if I.s_on.changes and P.s_on.changes else 0)
                      - 5 * cv - (0.2 if I.typ != "uint16" else 0) - (0.2 if P.typ != "uint16" else 0))
             if best is None or score > best[0]:
@@ -777,6 +790,50 @@ def _find_pair(loads: list[_View], v_ref: dict[float, float] | None, nominal: fl
                 alts_p = sorted({o[2] for o in opts if o[1] == sI} | {sP}, key=lambda s: s != sP)
                 best = (score, I, P, sI, sP, pf, cv, both_drop, alts_i, alts_p)
     return best
+
+
+# -- outras fases (equipamento trifásico) ------------------------------------------
+
+
+PHASE_SPAN = 6          # as medições de cada fase ficam lado a lado no módulo
+PHASE_SIMILAR = (0.67, 1.5)
+
+
+def _same_kind(a: _View, b: _View) -> bool:
+    return a.fc == b.fc and a.typ == b.typ and a.order == b.order
+
+
+def _similar(a: _View, b: _View) -> bool:
+    if not a.s_on or not b.s_on or a.s_on.mean <= 0 or b.s_on.mean <= 0:
+        return False
+    return PHASE_SIMILAR[0] <= b.s_on.mean / a.s_on.mean <= PHASE_SIMILAR[1]
+
+
+def _looks_like_pf(v: _View, pf: float) -> bool:
+    """O registrador, numa escala de fator de potência, dá o FP calculado (potência ÷ tensão × corrente)?"""
+    return bool(v.s_on) and any(0.3 <= v.s_on.mean * s <= 1.0 and abs(v.s_on.mean * s - pf) < 0.06
+                                for s in (0.001, 0.01))
+
+
+def _phase_mates(cur: _View, pool: list[_View], exclude: list[_View]) -> list[_View]:
+    """As outras DUAS medições de corrente de um equipamento trifásico (uma por fase, ex.: forno).
+
+    Exige a prova do desligamento (as três caíram para zero juntas), o mesmo tipo de dado, valores
+    parecidos entre si e endereços vizinhos. Uma "irmã" só não basta: corrente e potência de um
+    equipamento de 127 V também têm números parecidos.
+    """
+    if not cur.dropped or not cur.s_on or cur.s_on.mean <= 0:
+        return []
+    cands = [v for v in pool
+             if v is not cur and v.dropped and _same_kind(v, cur) and abs(v.address - cur.address) <= PHASE_SPAN
+             and _similar(cur, v) and not _overlap(v, cur) and not any(_overlap(v, t) for t in exclude)
+             and not _alias_of(v, exclude + [cur])]
+    cands.sort(key=lambda v: (abs(v.address - cur.address), v.address))
+    for i, a in enumerate(cands):
+        for b in cands[i + 1:]:
+            if not _overlap(a, b) and _similar(a, b) and abs(a.address - b.address) <= PHASE_SPAN                     and not _alias_of(b, [a]):
+                return sorted([a, b], key=lambda v: v.address)
+    return []
 
 
 # -- energia ---------------------------------------------------------------------
@@ -946,7 +1003,7 @@ def _check_current_profile(capture: Capture, profile: Profile, load_seen: bool,
             ok = all(85 <= x <= 265 or 340 <= x <= 460 for x in ser)
             checks[key] = PointCheck(key, "ok" if ok else "errado",
                                      f"{name}: lia {_fmt(mean, 1)} {unit}" + ("" if ok else " — não é uma tensão de rede."))
-        elif key in ("current", "power"):
+        elif key in CURRENT_KEYS or key == "power":
             if load_seen and all(x == 0 for x in ser):
                 checks[key] = PointCheck(key, "errado", f"{name}: ficou em 0 com o equipamento consumindo.")
             else:
@@ -1039,7 +1096,16 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
         power_mean_w = P.s_on.mean * sP
     else:
         dropped = [v for v in loads if v.dropped]
-        if dropped:
+        trio = next((d for d in sorted(dropped, key=lambda v: (v.fc, v.address)) if _phase_mates(d, dropped, [])),
+                    None)
+        if trio is not None:
+            sug["current"] = Suggestion(
+                "current", base_point(trio, list(trio.scales("current"))[0]), "média",
+                "Corrente — medição 1: três medições lado a lado caíram para zero juntas ao desligar, com valores "
+                "parecidos: parecem as correntes das 3 fases. Confira com o alicate.",
+                trio.s_on.mean, trio.s_off.mean if trio.s_off else None, list(trio.scales("current")))
+            taken.append(trio)
+        elif dropped:
             d = dropped[0]
             scales = list(d.scales("current"))
             sug["current"] = Suggestion(
@@ -1052,6 +1118,35 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
             messages.append("Sem a leitura com o equipamento desligado não deu para ter certeza de qual valor é a "
                             "corrente. Rode de novo escolhendo uma forma de desligar o equipamento.")
 
+    # Outras fases: medições de corrente vizinhas que caíram junto (forno trifásico: uma por fase).
+    three_phase = False
+    cur_sug = sug.get("current")
+    cur_view = next((t for t in taken if cur_sug and t.address == cur_sug.point.address + slave_off
+                     and t.fc == cur_sug.point.fc), None)
+    phases = _phase_mates(cur_view, loads, taken) if cur_view is not None and has_off else []
+    if phases:
+        three_phase = True
+        vals = [cur_sug.value()] + [ph.s_on.mean * cur_sug.point.scale for ph in phases]
+        each = " + ".join(_fmt(x, 1) for x in vals)
+        for key, ph in zip(("current_2", "current_3"), phases):
+            sug[key] = Suggestion(
+                key, base_point(ph, cur_sug.point.scale), "média",
+                f"Corrente — medição {key[-1]}: caiu para zero junto com a corrente, com valor parecido e no endereço "
+                f"vizinho. Parece a medição de outra fase (equipamento trifásico, ex.: forno). A corrente do "
+                f"equipamento passa a ser a soma ({each} A). Confira com o alicate em cada fase.",
+                ph.s_on.mean, ph.s_off.mean if ph.s_off else None, list(ph.scales("current")))
+            taken.append(ph)
+        messages.append(f"Foram achadas 3 medições de corrente (uma por fase): o equipamento parece trifásico. A "
+                        f"corrente mostrada passa a ser a soma delas ({each} A). Se antes a corrente parecia baixa, "
+                        "era porque só uma fase era lida.")
+        pw = sug.get("power")
+        if pw is not None:
+            # a potência casou com a corrente de UMA fase: é a potência dessa fase, não a do equipamento
+            pw.confidence = "baixa"
+            pw.reason += (" Atenção: ela combina com a medição 1 sozinha, então deve ser a potência de UMA fase. "
+                          "Deixe desmarcada para o app calcular a potência pelas 3 correntes.")
+            power_mean_w = None   # recalculada abaixo pelas 3 correntes
+
     if v_best:
         score, vv, vs, why = v_best
         if not any(_overlap(vv, t) for t in taken):
@@ -1061,9 +1156,9 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
             taken.append(vv)
 
     if power_mean_w is None and "current" in sug:
-        c = sug["current"]
+        cs = [sug[k].value() or 0 for k in CURRENT_KEYS if k in sug]
         volts = sug["voltage"].value() if "voltage" in sug else 220.0
-        power_mean_w = (c.value() or 0) * (volts or 220.0)
+        power_mean_w = statistics.fmean(cs) * (volts or 220.0) * (math.sqrt(3) if three_phase else 1.0)
 
     e_cands = _energy_candidates(views_free, taken, power_mean_w, off_effective)
     if e_cands:
@@ -1134,7 +1229,7 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
                                             f"Estado do relé: {why}.", 1.0, 0.0)
 
     checks = _check_current_profile(capture, profile, load_seen, power_mean_w)
-    power_from_current = "current" in sug and "power" not in sug
+    power_from_current = "current" in sug and ("power" not in sug or (three_phase and sug["power"].confidence == "baixa"))
 
     if has_off:
         if off_effective:
@@ -1159,7 +1254,8 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
         messages.append("Também estava errado no mapa antigo: " + " ".join(others))
 
     return DiscoveryResult(sug, checks, power_from_current, round(nominal, 1) if v_ref else 220.0,
-                           off_effective, messages, capture)
+                           off_effective, messages, capture, three_phase=three_phase,
+                           address_base=profile.address_base if profile.address_base in (0, 1) else 0)
 
 
 # ---------------------------------------------------------------------------
@@ -1169,7 +1265,7 @@ def analyze(capture: Capture, profile: Profile) -> DiscoveryResult:
 
 def apply_to_profile(base: Profile, result: DiscoveryResult, chosen: dict[str, Point],
                      power_from_current: bool, nominal_voltage_v: float | None = None,
-                     nominal_pf: float | None = None) -> Profile:
+                     nominal_pf: float | None = None, three_phase: bool | None = None) -> Profile:
     """Novo perfil = perfil atual + o que o usuário aceitou. Medidas que o teste mostrou
     estarem erradas (ex.: contador parado) e que não foram substituídas são desativadas."""
     p = copy.deepcopy(base)
@@ -1188,6 +1284,8 @@ def apply_to_profile(base: Profile, result: DiscoveryResult, chosen: dict[str, P
         p.nominal_voltage_v = float(nominal_voltage_v)
     if nominal_pf:
         p.nominal_pf = float(nominal_pf)
+    if three_phase is not None:
+        p.three_phase = bool(three_phase)
     p.confirmed = False
     stamp = result.capture.started_at.strftime("%d/%m/%Y %H:%M")
     note = f"Mapa descoberto automaticamente em {stamp} (slave {result.capture.slave_no})."
@@ -1207,6 +1305,11 @@ def report_text(result: DiscoveryResult, master_name: str = "", equipment_name: 
         + ("" if c.relay_restored is None else f"   ·   religado pelo app: {'sim' if c.relay_restored else 'NÃO'}"),
         f"Leituras: {len(c.phase('on'))} ligado, {len(c.phase('off'))} desligado",
         "Faixas lidas: " + (", ".join(f"FC{r.fc:02d} {r.start}–{r.end}" for r in c.ranges) or "nenhuma"),
+    ]
+    if result.address_base:
+        lines.append("Numeração: o RESULTADO usa a do perfil (começa em 1); as LEITURAS CRUAS usam a do protocolo "
+                     "(começa em 0).")
+    lines += [
         "",
         "== RESULTADO ==",
     ]
@@ -1220,7 +1323,8 @@ def report_text(result: DiscoveryResult, master_name: str = "", equipment_name: 
         lines.append(f"- {MEASUREMENTS[key][0]} [{s.confidence}] {where} → {_fmt(s.value())} {MEASUREMENTS[key][1]}")
         lines.append(f"    {s.reason}")
     if result.power_from_current:
-        lines.append(f"- Potência calculada pela corrente × {result.nominal_voltage_v:g} V")
+        lines.append(f"- Potência calculada pela corrente × {result.nominal_voltage_v:g} V"
+                     + (" (trifásico: × 1,73, média das fases)" if result.three_phase else ""))
     for m in result.messages:
         lines.append(f"* {m}")
     lines += ["", "== MAPA QUE ESTAVA EM USO =="]

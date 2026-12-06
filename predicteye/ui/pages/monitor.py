@@ -512,7 +512,14 @@ class DetailPanel(QFrame):
         v, u = power_parts(st.get("power_w"))
         self.big.setText(v)
         self.big_unit.setText(u)
-        self.values["current"].setText(f"{num(st.get('current_a'), 2)} A")
+        parts = st.get("current_parts") or []
+        if len(parts) > 1:
+            each = " + ".join("?" if x is None else num(x, 1) for x in parts)
+            self.values["current"].setText(f"{num(st.get('current_a'), 2)} A · soma de {len(parts)}")
+            self.values["current"].setToolTip(f"Soma de {len(parts)} medições (uma por fase): {each} A")
+        else:
+            self.values["current"].setText(f"{num(st.get('current_a'), 2)} A")
+            self.values["current"].setToolTip("")
         self.values["voltage"].setText(f"{num(st.get('voltage_v'), 1)} V")
         self.values["temp"].setText(f"{num(st.get('temp_c'), 1)} °C")
         self.values["pf"].setText(num(st.get("pf"), 2))

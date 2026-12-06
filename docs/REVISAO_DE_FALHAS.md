@@ -218,6 +218,23 @@ parar a coleta, congelar a tela ("não respondendo") ou crescer sem limite.
 | Salvar um comando com um retorno de relé já mapeado | O retorno real era trocado pelo eco do comando | O retorno real é mantido | idem |
 | Relatórios e escutas antigos | Acumulavam na pasta de logs para sempre | Apagados após 60 dias (os logs do app já são rotativos) | `test_old_reports_are_cleaned` |
 
+## Numeração dos endereços e equipamentos trifásicos (1.9.0)
+
+Dois achados no teste da fábrica: o mapa digitado com os números do sistema antigo (que conta a partir
+do 1) fazia o app ler o registrador vizinho, e o forno trifásico tem uma medição de corrente por fase,
+das quais só a primeira era lida.
+
+| Situação | Antes | Agora | Teste |
+|---|---|---|---|
+| Mapa digitado com a numeração do manual / sistema antigo (registrador 1 = endereço 0) | O app lia o endereço seguinte: temperatura ou consumo "trocados" ou faltando | Opção *Numeração dos endereços* no perfil: com "começa em 1", o app desconta 1 em toda leitura e comando | `test_fases_numeracao::test_base_1_reads_and_commands_the_same_registers`, `test_typing_base_1_numbers_in_a_base_0_profile_reads_the_neighbour` |
+| Comparar o leitor do Diagnóstico com o manual | A tabela só mostrava a numeração do protocolo | Mesma opção no Diagnóstico (passos 4 e 5), seguindo o perfil do master; trocar só muda os números mostrados, não os registradores | `test_relay_command::test_guided_test_and_reader_in_base_1_numbering` |
+| Comando salvo pelo teste guiado ou aprendido do sistema antigo num perfil "começa em 1" | — | Convertido para a numeração do perfil (+1), e o motor manda o mesmo registrador | `test_with_relay_command_converts_from_the_packet_numbering` |
+| Forno trifásico (uma corrente por fase) | Só a medição 1 era lida: 7–12 A em vez de 50–60 A | *Corrente — medição 2 e 3*: a corrente é a soma; o detalhe mostra cada fase | `test_three_measurements_are_summed`, `test_live_state_keeps_the_parts_for_the_screen` |
+| Potência calculada pela corrente num trifásico | 220 V × corrente de uma fase (errado) | *Equipamento trifásico*: 1,73 × tensão entre fases × média das correntes × FP; uma fase sem leitura não zera o cálculo | `test_power_from_three_phase_currents` |
+| Descobrir mapa num forno trifásico | Achava uma corrente só, ou confundia duas fases com "corrente × potência" | Reconhece as 3 medições (parecidas, lado a lado, caem juntas) e liga o cálculo trifásico | `test_discovery_finds_the_three_phases_of_an_oven`, `test_discovery_ui::test_wizard_three_phase_oven_sums_the_phases` |
+| Monofásico em 127 V (corrente, potência e FP com números parecidos) | — | Não é confundido com trifásico: o terceiro valor que bate com o fator de potência desfaz a dúvida | `test_single_phase_127v_is_not_mistaken_for_three_phases` |
+| Perfis salvos por versões anteriores | — | Continuam iguais: começam em 0, monofásicos | `test_old_profiles_load_as_base_0_single_phase` |
+
 ## O que NÃO foi possível testar aqui
 
 - **Escuta passiva no PC real**: o "Aprender com o sistema antigo" foi testado com pacotes montados e com um

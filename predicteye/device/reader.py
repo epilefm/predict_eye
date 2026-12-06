@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 
 from ..modbus.client import ModbusClient, ModbusExceptionResponse, ModbusProtocolError
@@ -12,6 +13,8 @@ from .profile import Profile, plan_reads
 SAMPLE_KEYS = {
     "voltage": "voltage_v",
     "current": "current_a",
+    "current_2": "current_2_a",
+    "current_3": "current_3_a",
     "power": "power_w",
     "energy": "energy_kwh",
     "temperature": "temp_c",
@@ -54,18 +57,40 @@ def read_slave(client: ModbusClient, profile: Profile, slave_no: int) -> dict:
         sample["_unreadable"] = sorted({k for b, _ in refused for k in b.keys})
     if "relay_on" in sample:
         sample["relay_on"] = bool(sample["relay_on"])
+    combine_currents(sample, profile)
     derive_power(sample, profile)
     return sample
+
+
+def combine_currents(sample: dict, profile: Profile) -> None:
+    """Equipamento com mais de uma medição de corrente (uma por fase): a corrente é a SOMA.
+
+    As medições ficam em sample["current_parts"] (na ordem 1, 2, 3; None = não lida) para a tela
+    mostrar de onde veio o total. Com uma medição só, nada muda.
+    """
+    keys = profile.current_keys()
+    extra = [SAMPLE_KEYS[k] for k in keys if k != "current"]
+    if not extra:
+        return
+    parts = [sample.pop(SAMPLE_KEYS[k], None) if k != "current" else sample.get("current_a") for k in keys]
+    sample.pop("current_a", None)
+    got = [float(x) for x in parts if x is not None]
+    if got:
+        sample["current_a"] = sum(got)
+    sample["current_parts"] = [None if x is None else float(x) for x in parts]
 
 
 def derive_power(sample: dict, profile: Profile) -> None:
     """Módulo sem potência medida: potência = corrente × tensão × fator de potência.
 
+    Com várias medições (uma por fase) usa a MÉDIA delas: no monofásico/bifásico a corrente que passa
+    é uma só; no trifásico, potência = √3 × tensão entre fases × corrente média × FP.
     Usa a tensão e o FP lidos quando existem e são plausíveis; senão, os nominais do perfil.
     """
     if not profile.derives_power() or sample.get("power_w") is not None:
         return
-    i = sample.get("current_a")
+    parts = [x for x in (sample.get("current_parts") or []) if x is not None]
+    i = (sum(parts) / len(parts)) if parts else sample.get("current_a")
     if i is None:
         return
     v = sample.get("voltage_v")
@@ -74,7 +99,7 @@ def derive_power(sample: dict, profile: Profile) -> None:
     pf = sample.get("pf")
     if pf is None or not 0.1 <= pf <= 1.0:
         pf = profile.nominal_pf
-    sample["power_w"] = max(0.0, float(i)) * v * pf
+    sample["power_w"] = max(0.0, float(i)) * v * pf * (math.sqrt(3) if profile.three_phase else 1.0)
 
 
 def read_relay(client: ModbusClient, profile: Profile, slave_no: int) -> bool | None:

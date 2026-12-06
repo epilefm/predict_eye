@@ -304,7 +304,12 @@ class LearnDialog(QDialog):
             self.res_banner.set("Comando aprendido." + ("" if self.learned.confident else
                                                          " O \"ligar\" foi deduzido: confira com o teste do passo 5."),
                                 "success" if self.learned.confident else "warning")
-            self.res_text.setText(self.learned.explanation)
+            text = self.learned.explanation
+            prof = self.ctx.topo.profile(m.profile_id) if m else None
+            if prof is not None and prof.address_base == 1:
+                text += (" (Endereços na numeração do protocolo, que começa em 0. O perfil deste master conta a "
+                         "partir do 1: ao salvar, eles aparecem lá com +1 — é o mesmo registrador.)")
+            self.res_text.setText(text)
             self.save_btn.setEnabled(m is not None)
             if m is None:
                 self.res_error.setText(f"O módulo {self.learned.module} ainda não está cadastrado. Cadastre-o "
@@ -365,7 +370,8 @@ class LearnDialog(QDialog):
         if base is None:
             return
         on_value = lc.on_value if lc.on_value is not None else (1 if lc.off_value == 0 else 0)
-        prof = with_relay_command(base, lc.fc, lc.address, on_value, lc.off_value, lc.unlock)
+        prof = with_relay_command(base, lc.fc, lc.address, on_value, lc.off_value, lc.unlock,
+                                  slave_no=base.slave_for_unit(lc.unit))
         used = [x.name for x in self.ctx.topo.masters if x.profile_id == m.profile_id]
         if len(used) > 1 and not confirm(self, "Salvar no perfil",
                                          f"O perfil \"{base.name}\" é usado por {len(used)} masters "

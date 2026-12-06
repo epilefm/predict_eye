@@ -56,7 +56,8 @@ DURATIONS = {
     "long": dict(on=120.0, off=20.0),
 }
 CONF_TONE = {"alta": "success", "média": "warning", "baixa": "neutral"}
-ORDER = ["voltage", "current", "power", "energy", "temperature", "power_factor", "relay_state"]
+ORDER = ["voltage", "current", "current_2", "current_3", "power", "energy", "temperature", "power_factor",
+         "relay_state"]
 STEP_KEYS = ["scan", "on", "off", "analyze"]
 
 
@@ -414,9 +415,13 @@ class DiscoveryDialog(QDialog):
         self.pf.setSingleStep(0.05)
         self.pf.setValue(1.0)
         self.pf.setMaximumWidth(120)
+        self.three = QCheckBox("Trifásico")
+        self.three.setToolTip("Equipamento de 3 fases: potência = 1,73 × tensão entre fases × média das correntes "
+                              "× fator de potência.")
         dl.addWidget(self.derive, 0, Qt.AlignmentFlag.AlignBottom)
         dl.addWidget(Field("Tensão da rede", self.volts))
         dl.addWidget(Field("Fator de potência", self.pf, "1 para resistências (fornos, aquecedores)."))
+        dl.addWidget(self.three, 0, Qt.AlignmentFlag.AlignBottom)
         dl.addStretch(1)
         lay.addWidget(self.derive_box)
 
@@ -496,6 +501,8 @@ class DiscoveryDialog(QDialog):
         self.msgs.setText("\n".join(f"• {m}" for m in msgs))
         self.msgs.setVisible(bool(msgs))
 
+        self.table.setHorizontalHeaderItem(2, QTableWidgetItem(
+            "Onde está no módulo" + (" (numeração desde 1)" if res.address_base == 1 else "")))
         self.table.setRowCount(0)
         self.rows = []
         for key in ORDER:
@@ -508,6 +515,7 @@ class DiscoveryDialog(QDialog):
         self.derive.setChecked(res.power_from_current)
         self.volts.setValue(int(round(res.nominal_voltage_v or 220)))
         self.pf.setValue(self.base_profile.nominal_pf or 1.0)
+        self.three.setChecked(res.three_phase or self.base_profile.three_phase)
         self._update_derive_box()
 
         used = sum(1 for m in self.ctx.topo.masters if m.profile_id == self.master.profile_id)
@@ -765,7 +773,7 @@ class DiscoveryDialog(QDialog):
             return
         derive = self.derive.isChecked() and self.derive_box.isVisible()
         new = D.apply_to_profile(self.base_profile, self.disc_result, chosen, derive, float(self.volts.value()),
-                                 float(self.pf.value()))
+                                 float(self.pf.value()), self.three.isChecked() if derive else None)
         errors = new.validate()
         if errors:
             self.apply_error.setText("\n".join(f"• {x}" for x in errors))

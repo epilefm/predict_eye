@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...device import diagnostics as diag
+from ...device.profile import ADDRESS_BASES
 from ...modbus.client import ModbusClient
 from ...modbus.codec import interpretations
 from .. import theme as T
@@ -56,6 +57,7 @@ class DiagnosticsPage(QWidget):
         self.ctx = ctx
         self._reading = False
         self._prev_regs: dict[int, int] = {}
+        self._last_read: tuple[int, int, list] | None = None
         self._paused_master: int | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -88,6 +90,15 @@ class DiagnosticsPage(QWidget):
         grid.addWidget(Field("IP", self.host), 0, 1)
         grid.addWidget(Field("Porta", self.port), 0, 2)
         grid.addWidget(Field("Protocolo", self.framing), 0, 3)
+        self.addr_base = QComboBox()
+        for b, text in ADDRESS_BASES.items():
+            self.addr_base.addItem(text, b)
+        self._base_now = 0
+        self.addr_base.currentIndexChanged.connect(lambda _=0: self._set_base(self._base(), shift=True))
+        grid.addWidget(Field("Numeração dos endereços (passos 4 e 5)", self.addr_base,
+                             "Segue o perfil do master escolhido. Trocar aqui só muda os NÚMEROS mostrados: os "
+                             "registradores lidos continuam os mesmos. Útil para comparar com o manual ou com o "
+                             "sistema antigo, que costumam contar a partir do 1."), 1, 0, 1, 2)
         tl.addLayout(grid)
         self.pause = QCheckBox("Pausar a coleta deste master enquanto testo (o módulo aceita uma conexão por vez)")
         self.pause.toggled.connect(self._toggle_pause)
@@ -236,10 +247,10 @@ class DiagnosticsPage(QWidget):
         l4.addWidget(label("Controladores com \"trava de escrita\" (write lock) ignoram o comando se ela estiver "
                            "fechada: o módulo responde OK, mas nada acontece.", "Muted", wrap=True))
         prow = QHBoxLayout()
-        prow.addWidget(button("Preencher: destravar no endereço 0 (=1) e liga/desliga no endereço 1 (1 liga, 0 "
-                              "desliga)", None, self._preset_lock_runstop,
-                              "Modelo comum em controladores coreanos (write lock + RUN/STOP). Confira com o "
-                              "manual do módulo."))
+        self.b_preset = button(self._preset_text(0), None, self._preset_lock_runstop,
+                               "Modelo comum em controladores coreanos (write lock + RUN/STOP). Confira com o "
+                               "manual do módulo.")
+        prow.addWidget(self.b_preset)
         prow.addStretch(1)
         self.b_off = button("Enviar DESLIGAR", "danger", lambda: self._write(False), icon_name="power")
         self.b_on = button("Enviar LIGAR", "on", lambda: self._write(True), icon_name="power")
@@ -327,6 +338,7 @@ class DiagnosticsPage(QWidget):
             self.framing.setCurrentIndex(self.framing.findData(m.protocol))
             p = self.ctx.topo.profile(m.profile_id)
             if p:
+                self._set_base(p.address_base if p.address_base in (0, 1) else 0, shift=True)
                 relay = p.relay
                 self.w_fc.setCurrentIndex(max(0, self.w_fc.findData(relay.fc)))
                 self.w_addr.setValue(relay.address)
@@ -376,6 +388,36 @@ class DiagnosticsPage(QWidget):
             self.out1.setText("✖ " + err)
             return None
         return host, self.port.value(), self.framing.currentData()
+
+    # -- numeração dos endereços (0 ou 1) -------------------------------------
+
+    def _base(self) -> int:
+        return int(self.addr_base.currentData() or 0)
+
+    def _set_base(self, base: int, shift: bool) -> None:
+        """Troca a numeração mostrada. Com shift, os campos de endereço são ajustados para continuar
+        apontando para os MESMOS registradores (só o número muda)."""
+        delta = base - self._base_now
+        if self._base() != base:
+            self.addr_base.blockSignals(True)
+            self.addr_base.setCurrentIndex(max(0, self.addr_base.findData(base)))
+            self.addr_base.blockSignals(False)
+        self._base_now = base
+        if shift and delta:
+            for w in (self.r_start, self.w_addr, self.w_unlock_addr):
+                w.setValue(max(0, w.value() + delta))
+        self.regs.setHorizontalHeaderItem(0, QTableWidgetItem("Endereço" if base == 0 else "Endereço (desde 1)"))
+        self.b_preset.setText(self._preset_text(base))
+        if self._last_read:
+            self._show_regs(*self._last_read)
+
+    def _wire(self, shown: int) -> int | None:
+        """Número mostrado → endereço do pacote Modbus (None se não existe nessa numeração)."""
+        w = shown - self._base()
+        return w if w >= 0 else None
+
+    def _shown(self, wire: int) -> int:
+        return wire + self._base()
 
     # -- 1 ------------------------------------------------------------------
 
@@ -455,7 +497,8 @@ class DiagnosticsPage(QWidget):
             else:
                 self.out2.setText("Nenhum slave respondeu. Teste o outro protocolo (TCP × RTU) ou confira a porta.")
 
-        run_bg(diag.scan_units, host, port, framing, list(range(a, b + 1)), fc, self.r_start.value(), 0.5,
+        run_bg(diag.scan_units, host, port, framing, list(range(a, b + 1)), fc, self._wire(self.r_start.value()) or 0,
+               0.5,
                on_ok=done, long=True,
                on_err=lambda e: (self.b_scan.setEnabled(True), self.out2.setText(error_text(e))))
 
@@ -476,7 +519,12 @@ class DiagnosticsPage(QWidget):
             self.auto.setChecked(False)
             return
         host, port, framing = t
-        unit, fc, start, count = self.r_unit.value(), self.r_fc.currentData(), self.r_start.value(), self.r_count.value()
+        unit, fc, count = self.r_unit.value(), self.r_fc.currentData(), self.r_count.value()
+        start = self._wire(self.r_start.value())
+        if start is None:
+            self.auto.setChecked(False)
+            self.out3.setText("Na numeração que começa em 1, o primeiro endereço é o 1.")
+            return
         self._reading = True
         self.b_read.setEnabled(False)
         key = (host, port, unit, fc, start)
@@ -492,6 +540,7 @@ class DiagnosticsPage(QWidget):
             self._reading = False
             self.b_read.setEnabled(True)
             values, lat = res
+            self._last_read = (fc, start, list(values))
             self._show_regs(fc, start, values)
             self.out3.setText(f"Lidos {len(values)} valores em {lat:.0f} ms." if lat else "")
 
@@ -503,23 +552,27 @@ class DiagnosticsPage(QWidget):
         run_bg(work, on_ok=done, on_err=fail)
 
     def _show_regs(self, fc: int, start: int, values: list) -> None:
+        """`start` é o endereço do pacote; a coluna Endereço mostra na numeração escolhida."""
         self.regs.setRowCount(len(values))
         changed_bg = QBrush(QColor(T.WARNING_SOFT))
         normal_bg = QBrush(QColor(T.RAISED))
+        base = self._base()
         for i, v in enumerate(values):
             addr = start + i
             iv = int(v)
             if fc in (1, 2):
-                cells = [str(addr), "1 (ligado)" if v else "0 (desligado)", "", "", "", "", "", ""]
+                cells = [str(addr + base), "1 (ligado)" if v else "0 (desligado)", "", "", "", "", "", ""]
             else:
                 info = interpretations([int(x) for x in values], i)
-                cells = [str(addr), info["uint16"], info["hex"], info["int16"], info.get("uint32 ABCD", ""),
+                cells = [str(addr + base), info["uint16"], info["hex"], info["int16"], info.get("uint32 ABCD", ""),
                          info.get("float32 ABCD", ""), info.get("float32 CDAB", ""), info["bits"]]
             changed = addr in self._prev_regs and self._prev_regs[addr] != iv
             for c, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 if c == 0:
                     it.setForeground(QBrush(QColor(T.INK_3)))
+                    if base:
+                        it.setToolTip(f"No protocolo Modbus: endereço {addr}")
                 it.setBackground(changed_bg if changed else normal_bg)
                 self.regs.setItem(i, c, it)
             self._prev_regs[addr] = iv
@@ -537,15 +590,23 @@ class DiagnosticsPage(QWidget):
             self.out4.setText("✔ Comando aprendido e salvo no perfil. Teste com \"Enviar DESLIGAR\" acima ou pelo "
                               "Monitoramento.")
 
+    @staticmethod
+    def _preset_text(base: int) -> str:
+        return (f"Preencher: destravar no endereço {base} (=1) e liga/desliga no endereço {base + 1} (1 liga, 0 "
+                "desliga)")
+
     def _preset_lock_runstop(self) -> None:
         self.w_fc.setCurrentIndex(self.w_fc.findData(6))
-        self.w_addr.setValue(1)
+        self.w_addr.setValue(self._shown(1))
         self.w_on.setValue(1)
         self.w_off.setValue(0)
         self.w_unlock.setChecked(True)
-        self.w_unlock_addr.setValue(0)
+        self.w_unlock_addr.setValue(self._shown(0))
         self.w_unlock_val.setValue(1)
-        self.out4.setText("Preenchido. Confira o slave e envie DESLIGAR com o equipamento em condição segura.")
+        extra = (" Na numeração que começa em 1, os endereços 0 e 1 do protocolo aparecem como 1 e 2."
+                 if self._base() else "")
+        self.out4.setText("Preenchido." + extra + " Confira o slave e envie DESLIGAR com o equipamento em condição "
+                          "segura.")
 
     def _plan_text(self, on: bool) -> str:
         fc, addr = self.w_fc.currentData(), self.w_addr.value()
@@ -556,18 +617,23 @@ class DiagnosticsPage(QWidget):
         if fc == 5:
             steps.append(f"coil {addr} = {'LIGADO' if on else 'DESLIGADO'} (função 05)")
         else:
-            steps.append(f"gravar {value} no endereço {addr} (função 06)")
-        return "; depois ".join(steps)
+            steps.append(f"gravar {value} no endereço {addr} (função {fc:02d})")
+        return "; depois ".join(steps) + (" — numeração que começa em 1" if self._base() else "")
 
     def _write(self, on: bool) -> None:
         t = self._target()
         if not t:
             return
         host, port, framing = t
-        unit, fc, addr = self.w_unit.value(), self.w_fc.currentData(), self.w_addr.value()
+        unit, fc = self.w_unit.value(), self.w_fc.currentData()
+        addr = self._wire(self.w_addr.value())
         verb = "LIGAR" if on else "DESLIGAR"
         unlock = self.w_unlock.isChecked()
-        u_addr, u_val = self.w_unlock_addr.value(), self.w_unlock_val.value()
+        u_addr, u_val = self._wire(self.w_unlock_addr.value()), self.w_unlock_val.value()
+        base = self._base()
+        if addr is None or (unlock and u_addr is None):
+            self.out4.setText("✖ Na numeração que começa em 1, não existe o endereço 0.")
+            return
         if unlock and fc in (6, 16) and u_addr == addr:
             self.out4.setText("✖ O endereço de destravar tem de ser diferente do endereço do comando.")
             return
@@ -623,8 +689,9 @@ class DiagnosticsPage(QWidget):
             backup, after = res
             self._last_test = dict(host=host, port=port, framing=framing, unit=unit, fc=fc, addr=addr, on=on,
                                    on_value=self.w_on.value(), off_value=self.w_off.value(), unlock=unlock,
-                                   u_addr=u_addr, u_val=u_val, backup=backup, master_id=m.id if m else None)
-            fmt = lambda d: ", ".join(f"end. {a} = {'?' if v is None else v}" for a, v in d.items())  # noqa: E731
+                                   u_addr=u_addr, u_val=u_val, backup=backup, master_id=m.id if m else None,
+                                   base=base)
+            fmt = lambda d: ", ".join(f"end. {a + base} = {'?' if v is None else v}" for a, v in d.items())  # noqa: E731
             self.out4.setText(f"✔ Comando {verb} aceito pelo módulo."
                               + (f" Antes: {fmt(backup)}. Agora: {fmt(after)}." if regs else ""))
             self.ask_text.setText(f"Olhe o equipamento: ele {'LIGOU' if on else 'DESLIGOU'} de verdade?")
@@ -675,7 +742,8 @@ class DiagnosticsPage(QWidget):
             return True
 
         run_bg(work, on_ok=lambda _: self.out4.setText(
-            "↩ Valores originais devolvidos: " + ", ".join(f"end. {a} = {restore[a]}" for a in order)
+            "↩ Valores originais devolvidos: " + ", ".join(f"end. {a + lt.get('base', 0)} = {restore[a]}"
+                                                           for a in order)
             + ". Tente outro endereço ou função."),
             on_err=lambda e: self.out4.setText("✖ Não foi possível desfazer: " + error_text(e)))
 
@@ -690,7 +758,8 @@ class DiagnosticsPage(QWidget):
         if base is None:
             return
         prof = with_relay_command(base, lt["fc"], lt["addr"], lt["on_value"], lt["off_value"],
-                                  (lt["u_addr"], lt["u_val"]) if lt["unlock"] else None)
+                                  (lt["u_addr"], lt["u_val"]) if lt["unlock"] else None,
+                                  slave_no=base.slave_for_unit(lt["unit"]))
         used = [x.name for x in self.ctx.topo.masters if x.profile_id == m.profile_id]
         if len(used) > 1 and not confirm(self, "Salvar no perfil",
                                          f"O perfil \"{prof.name}\" é usado por {len(used)} masters "

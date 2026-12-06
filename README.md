@@ -32,7 +32,7 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
 
 ## Instalação nos PCs da fábrica (sem internet)
 
-1. Baixe o **`PredictEye-Setup-1.8.0.exe`** na página
+1. Baixe o **`PredictEye-Setup-1.9.0.exe`** na página
    [Releases](https://github.com/epilefm/predict_eye/releases/latest) do GitHub, num PC com internet
    (ou gere com `gerar_instalador.bat`: ele fica na pasta `dist`), e copie para um pendrive. É um
    arquivo só, com ~25 MB.
@@ -52,8 +52,8 @@ Aplicativo desktop (Windows, Python + PySide6) para os módulos **WOONYOUNG WYES
   religa o serviço. A configuração e os dados são mantidos.
 - **Desinstalar:** Configurações do Windows → Aplicativos → Predict Eye. A configuração, os logs e o
   banco de teste ficam em `C:\ProgramData\PredictEye` (o SQL Server não é tocado).
-- **Instalação silenciosa (TI):** `PredictEye-Setup-1.8.0.exe /VERYSILENT /TASKS="desktopicon"`.
-- **Versão portátil:** `PredictEye-1.8.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
+- **Instalação silenciosa (TI):** `PredictEye-Setup-1.9.0.exe /VERYSILENT /TASKS="desktopicon"`.
+- **Versão portátil:** `PredictEye-1.9.0-portatil.zip`. Descompacte em qualquer pasta (ou pendrive) e
   abra o `PredictEye.exe`. Tudo fica dentro da pasta `dados`, ao lado do programa.
 - **Se algo der errado:** *Configurações → Verificar instalação*, ou `PredictEye.exe --verificar`, que
   grava `logs\verificacao.txt` com o que está faltando.
@@ -241,6 +241,20 @@ Para descobrir o mapa real, há quatro caminhos (do mais rápido ao mais trabalh
 pela corrente (*Cadastro → Perfis → Potência calculada*): potência = corrente × tensão × fator de
 potência. A tensão e o fator de potência lidos do módulo têm prioridade; senão valem os da tela
 (ex.: 220 V e 1,0 para resistências). O assistente de descoberta liga essa opção sozinho quando é o caso.
+
+**Numeração dos endereços (começa em 0 ou em 1):** o pacote Modbus conta os registradores a partir
+do 0, mas manuais, o sistema antigo e o Modbus Poll ("base 1") costumam contar a partir do 1. Se o
+mapa foi digitado com os números do manual, o app lê o registrador vizinho: a temperatura ou o consumo
+vêm "trocados" ou faltando. Em *Cadastro → Perfis → Numeração dos endereços*, escolha "Começa em 1" e
+o app passa a ler um endereço antes, sem redigitar nada. O *Diagnóstico* tem a mesma opção (segue o
+perfil do master escolhido) para comparar a tabela do leitor com o manual.
+
+**Equipamento trifásico (ex.: forno):** o módulo tem uma medição de corrente por fase. Marque
+*Corrente — medição 2* e *medição 3* no perfil: a corrente do equipamento passa a ser a **soma** das
+medições (o detalhe do equipamento mostra cada uma). Lendo só a primeira, um forno que puxa 50–60 A
+aparecia com 7–12 A. Para a potência calculada, marque também *Equipamento trifásico*: potência =
+1,73 × tensão entre fases × média das correntes × fator de potência. O assistente de descoberta
+reconhece as três medições (três valores parecidos, lado a lado, que caem juntos ao desligar).
 
 **Consumo (kWh):** vem da diferença do contador de energia do módulo. Se o contador ficar parado
 enquanto a potência mostra consumo (endereço errado no mapa), o app passa a calcular pela potência e

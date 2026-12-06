@@ -56,7 +56,7 @@ def module_map() -> Profile:
 
 
 @pytest.fixture()
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, request):
     monkeypatch.setenv("PREDICTEYE_DATA", str(tmp_path / "dados"))
     from predicteye import paths
 
@@ -67,7 +67,8 @@ def world(tmp_path, monkeypatch):
     ensure_schema(db)
     repo = Repository(db)
     repo.save_settings(Settings(poll_interval_s=1, store_interval_s=10, offline_after_failures=2, group_delay_ms=0))
-    sim = WyesSimulator({1: 2500, 2: 900}, profile=module_map(), seed=21).start()
+    sim_map, sim_slaves = getattr(request, "param", (module_map, {1: 2500, 2: 900}))
+    sim = WyesSimulator(sim_slaves, profile=sim_map(), seed=21).start()
     pid, prof = repo.list_profiles()[0]
     prof.relay = RelayWrite(fc=5, address=7)       # só o comando do relé confere com o módulo
     repo.save_profile(pid, prof)
@@ -234,3 +235,42 @@ def test_wizard_default_creates_new_profile_for_this_and_chosen_masters(app, wor
     assert masters[third].profile_id == w["pid"]                 # a "linha 13" não foi tocada
     assert repo.get_profile(w["pid"]).to_json() == before
     assert repo.get_profile(new_pid).points["power"].address == 30
+
+
+def oven_map() -> Profile:
+    """Forno trifásico: uma medição de corrente por fase, sem potência medida."""
+    return Profile(
+        name="forno real",
+        points={
+            "voltage": Point(fc=3, address=0, type="uint16", scale=0.1),
+            "current": Point(fc=3, address=10, type="uint16", scale=0.01),
+            "current_2": Point(fc=3, address=11, type="uint16", scale=0.01),
+            "current_3": Point(fc=3, address=12, type="uint16", scale=0.01),
+            "temperature": Point(fc=3, address=5, type="int16", scale=0.1),
+            "relay_state": Point(fc=1, address=7, type="bool"),
+        },
+        relay=RelayWrite(fc=5, address=7))
+
+
+@pytest.mark.parametrize("world", [(oven_map, {1: 9000, 2: 900})], indirect=True)
+def test_wizard_three_phase_oven_sums_the_phases(app, world):
+    w = world
+    sim = w["sim"]
+    dlg = open_dialog(app, w, slave_no=1)
+    dlg._primary()
+    assert pump(app, lambda: dlg.stack.currentIndex() == 2, 40), dlg.prep_error.label.text()
+    keys = {r.key for r in dlg.rows}
+    assert {"current", "current_2", "current_3"} <= keys and "power" not in keys
+    assert dlg.three.isChecked() and not dlg.derive_box.isHidden() and dlg.derive.isChecked()
+    dlg._apply()
+    assert pump(app, lambda: dlg.applied, 10), dlg.apply_error.text()
+    pid = next(x.profile_id for x in w["repo"].list_masters() if x.id == w["mid"])
+    new = w["repo"].get_profile(pid)
+    assert new.three_phase and new.power_from_current
+    assert new.current_keys() == ["current", "current_2", "current_3"]
+    ctx = w["ctx"]
+    assert pump(app, lambda: len(ctx.eq_live(w["eqs"][0]).get("current_parts") or []) == 3, 20)
+    live = ctx.eq_live(w["eqs"][0])
+    assert live["current_a"] == pytest.approx(sim.slaves[1].current_a, rel=0.2)
+    assert (live.get("power_w") or 0) > 0
+    assert not w["errors"], w["errors"]

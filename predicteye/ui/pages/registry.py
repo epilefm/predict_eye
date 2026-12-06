@@ -26,7 +26,15 @@ from PySide6.QtWidgets import (
 )
 
 from ...db.repo import ValidationError
-from ...device.profile import FUNCTION_LABELS, MEASUREMENTS, Point, Profile, RelayWrite, default_wyes_profile
+from ...device.profile import (
+    ADDRESS_BASES,
+    FUNCTION_LABELS,
+    MEASUREMENTS,
+    Point,
+    Profile,
+    RelayWrite,
+    default_wyes_profile,
+)
 from ...engine.state import MASTER_STATE_LABELS, STATE_LABELS
 from ...modbus.codec import DATA_TYPES, TYPE_LABELS, TYPE_SHORT, WORD_ORDERS
 from .. import theme as T
@@ -415,7 +423,8 @@ FC_SHORT = {1: "01 · Coils", 2: "02 · Discretas", 3: "03 · Holding", 4: "04 �
 TYPE_CELL = {"uint16": "uint16", "int16": "int16", "uint32": "uint32", "int32": "int32", "float32": "float32",
              "bit": "bit", "bool": "coil"}
 
-POINT_ORDER = ["voltage", "current", "power", "energy", "temperature", "power_factor", "relay_state"]
+POINT_ORDER = ["voltage", "current", "current_2", "current_3", "power", "energy", "temperature", "power_factor",
+               "relay_state"]
 
 
 class ProfileEditor(QWidget):
@@ -471,6 +480,13 @@ class ProfileEditor(QWidget):
         top.addWidget(self.f_offset, 2, 0)
         top.addWidget(self.f_fixed, 2, 0)
         top.addWidget(self.f_stride, 2, 1)
+        self.addr_base = QComboBox()
+        for b, text in ADDRESS_BASES.items():
+            self.addr_base.addItem(text, b)
+        top.addWidget(Field("Numeração dos endereços", self.addr_base,
+                            "Valores trocados ou vindos do endereço vizinho (ex.: temperatura no lugar do consumo)? "
+                            "Troque aqui. Com \"começa em 1\", o endereço 7 digitado lê o registrador 6 do "
+                            "protocolo — igual ao manual e ao sistema antigo."), 3, 0, 1, 2)
         self.addressing.currentIndexChanged.connect(self._addr_mode)
         lay.addLayout(top)
 
@@ -507,8 +523,8 @@ class ProfileEditor(QWidget):
                 fc.setItemData(i, t, Qt.ItemDataRole.ToolTipRole)
             fc.view().setMinimumWidth(200)
             addr = no_buttons(QSpinBox())
-            addr.setRange(0, 65535)
-            addr.setToolTip("Endereço Modbus (0 a 65535)")
+            addr.setRange(0, 65536)
+            addr.setToolTip("Endereço Modbus, na numeração escolhida acima (começa em 0 ou em 1)")
             typ = QComboBox()
             for i, t in enumerate(DATA_TYPES):
                 typ.addItem(TYPE_CELL.get(t, t), t)
@@ -531,7 +547,9 @@ class ProfileEditor(QWidget):
             self.rows[key] = dict(enabled=en, fc=fc, address=addr, type=typ, word_order=order, scale=scale, bit=bit)
         lay.addWidget(self.table)
         lay.addWidget(label("Escala: o valor lido é multiplicado por ela. Ex.: o módulo envia 2205 e a tensão real é "
-                            "220,5 V → escala 0,1. Ordem: só para tipos de 32 bits (ABCD é o mais comum).",
+                            "220,5 V → escala 0,1. Ordem: só para tipos de 32 bits (ABCD é o mais comum). "
+                            "Corrente — medições 2 e 3: para equipamentos trifásicos (ex.: forno), com uma medição "
+                            "por fase. A corrente do equipamento passa a ser a SOMA das medições marcadas.",
                             "Help", wrap=True))
 
         derive_box = QGridLayout()
@@ -546,15 +564,20 @@ class ProfileEditor(QWidget):
         self.d_pf.setRange(0.1, 1.0)
         self.d_pf.setSingleStep(0.05)
         self.d_pf.setMaximumWidth(160)
+        self.d_three = QCheckBox("Equipamento trifásico (3 fases)")
         derive_box.addWidget(label("Potência calculada", "SectionTitle"), 0, 0, 1, 2)
         derive_box.addWidget(self.derive, 1, 0, 1, 2)
-        derive_box.addWidget(Field("Tensão da rede", self.d_volts, "Usada quando o módulo não mede a tensão."), 2, 0)
+        derive_box.addWidget(Field("Tensão da rede", self.d_volts, "Usada quando o módulo não mede a tensão. "
+                                   "No trifásico: a tensão ENTRE FASES (ex.: 220 ou 380)."), 2, 0)
         derive_box.addWidget(Field("Fator de potência", self.d_pf, "1 para resistências (fornos, aquecedores)."), 2, 1)
-        derive_box.addWidget(label("Potência = corrente × tensão × fator de potência. A tensão e o fator de potência "
-                                   "lidos do módulo têm prioridade. Só vale com a linha \"Potência\" desmarcada e a "
-                                   "\"Corrente\" marcada. O consumo é calculado a partir dessa potência.",
-                                   "Help", wrap=True), 3, 0, 1, 2)
-        self.derive.toggled.connect(lambda on: (self.d_volts.setEnabled(on), self.d_pf.setEnabled(on)))
+        derive_box.addWidget(self.d_three, 3, 0, 1, 2)
+        derive_box.addWidget(label("Potência = corrente × tensão × fator de potência (trifásico: × 1,73, com a média "
+                                   "das medições de corrente). A tensão e o fator de potência lidos do módulo têm "
+                                   "prioridade. Só vale com a linha \"Potência\" desmarcada e a \"Corrente\" "
+                                   "marcada. O consumo é calculado a partir dessa potência.",
+                                   "Help", wrap=True), 4, 0, 1, 2)
+        self.derive.toggled.connect(lambda on: (self.d_volts.setEnabled(on), self.d_pf.setEnabled(on),
+                                                self.d_three.setEnabled(on)))
         lay.addLayout(derive_box)
 
         relay_box = QGridLayout()
@@ -565,14 +588,14 @@ class ProfileEditor(QWidget):
         self.r_fc.addItem("06 · Escrever registrador", 6)
         self.r_fc.addItem("16 · Escrever registradores (múltipla)", 16)
         self.r_addr = QSpinBox()
-        self.r_addr.setRange(0, 65535)
+        self.r_addr.setRange(0, 65536)
         self.r_on = QSpinBox()
         self.r_on.setRange(0, 65535)
         self.r_off = QSpinBox()
         self.r_off.setRange(0, 65535)
         self.r_unlock = QCheckBox("Antes de cada comando, destravar a escrita (função 06)")
         self.r_unlock_addr = QSpinBox()
-        self.r_unlock_addr.setRange(0, 65535)
+        self.r_unlock_addr.setRange(0, 65536)
         self.r_unlock_val = QSpinBox()
         self.r_unlock_val.setRange(0, 65535)
         self.r_unlock.toggled.connect(lambda on: (self.r_unlock_addr.setEnabled(on), self.r_unlock_val.setEnabled(on)))
@@ -646,6 +669,7 @@ class ProfileEditor(QWidget):
         self.unit_offset.setValue(p.unit_offset)
         self.fixed_unit.setValue(p.fixed_unit)
         self.stride.setValue(p.block_stride)
+        self.addr_base.setCurrentIndex(max(0, self.addr_base.findData(p.address_base)))
         for key, w in self.rows.items():
             pt = p.points.get(key) or Point(enabled=False, fc=1 if key == "relay_state" else 3,
                                             type="bool" if key == "relay_state" else "uint16")
@@ -673,8 +697,10 @@ class ProfileEditor(QWidget):
         self.derive.setChecked(p.power_from_current)
         self.d_volts.setValue(int(round(p.nominal_voltage_v)))
         self.d_pf.setValue(p.nominal_pf)
+        self.d_three.setChecked(p.three_phase)
         self.d_volts.setEnabled(p.power_from_current)
         self.d_pf.setEnabled(p.power_from_current)
+        self.d_three.setEnabled(p.power_from_current)
         self._notes = p.notes
         self.error.setText("")
         self.del_btn.setEnabled(len(self.ctx.topo.profiles) > 1)
@@ -703,7 +729,8 @@ class ProfileEditor(QWidget):
             verify_after_write=self.verify.isChecked(), verify_delay_ms=self.verify_ms.value(),
             confirmed=self.confirmed.isChecked(), notes=getattr(self, "_notes", ""),
             power_from_current=self.derive.isChecked(), nominal_voltage_v=float(self.d_volts.value()),
-            nominal_pf=float(self.d_pf.value()))
+            nominal_pf=float(self.d_pf.value()), three_phase=self.d_three.isChecked(),
+            address_base=int(self.addr_base.currentData() or 0))
 
     def _save(self) -> None:
         p = self._collect()

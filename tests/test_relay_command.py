@@ -222,3 +222,87 @@ def test_assign_profile_to_many_masters(app, world):
     item.setCheckState(Qt.CheckState.Unchecked)
     dlg._save()
     assert pump(app, lambda: {m.id: m.profile_id for m in repo.list_masters()}[extra[0]] == w["pid"], 10)
+
+
+def test_guided_test_and_reader_in_base_1_numbering(app, world, monkeypatch):
+    """Perfil que conta os endereços a partir do 1 (manual / sistema antigo): a tela mostra e pede os
+    números do perfil, o pacote leva o do protocolo e o comando salvo funciona no motor."""
+    import predicteye.ui.pages.diagnostics as dg
+
+    monkeypatch.setattr(dg, "confirm", lambda *a, **k: True)
+    w = world
+    ctx, sim, repo = w["ctx"], w["sim"], w["repo"]
+    prof = repo.get_profile(w["pid"])
+    prof.address_base = 1
+    for pt in prof.points.values():
+        pt.address += 1
+    prof.relay.address += 1
+    repo.save_profile(w["pid"], prof)
+    ctx.reload_topology()
+    assert pump(app, lambda: (ctx.topo.profile(w["pid"]) or prof).address_base == 1
+                and ctx.topo.master(w["mid"]) is not None, 10)
+    page = dg.DiagnosticsPage(ctx)
+    page._fill_masters()
+    page.select_master(w["mid"])
+    assert page._base() == 1
+    # leitor: "começa em 1" → o endereço 1 da tela é o 0 do pacote
+    page.r_fc.setCurrentIndex(page.r_fc.findData(4))
+    page.r_start.setValue(1)
+    page.r_count.setValue(8)
+    page._read()
+    assert pump(app, lambda: page.regs.rowCount() == 8, 10), page.out3.text()
+    assert page.regs.item(0, 0).text() == "1" and page.regs.item(6, 0).text() == "7"
+    assert "No protocolo" in page.regs.item(6, 0).toolTip()
+    temp_raw = page.regs.item(6, 1).text()                 # FC04 endereço 6 do protocolo = temperatura
+    assert 150 <= int(temp_raw) <= 900
+    # trocar a numeração na tela só muda os números: os mesmos registradores continuam na tabela
+    page.addr_base.setCurrentIndex(page.addr_base.findData(0))
+    assert page.regs.item(6, 0).text() == "6" and page.regs.item(6, 1).text() == temp_raw
+    assert page.r_start.value() == 0
+    page.addr_base.setCurrentIndex(page.addr_base.findData(1))
+    assert page.r_start.value() == 1
+    page.r_start.setValue(0)
+    page._read()
+    assert "primeiro endereço é o 1" in page.out3.text()
+    # teste guiado com o modelo "trava + RUN/STOP": na tela 1 e 2, no pacote 0 e 1
+    page._preset_lock_runstop()
+    assert (page.w_unlock_addr.value(), page.w_addr.value()) == (1, 2)
+    page._write(False)
+    assert pump(app, lambda: not page.ask.isHidden(), 10), page.out4.text()
+    assert "Antes: end. 1 = 0, end. 2 = 1" in page.out4.text()
+    assert wait_for(lambda: not sim.slaves[1].relay_on)
+    page._worked()
+    page._save_command()
+    assert pump(app, lambda: "Salvo" in page.out4.text(), 10), page.out4.text()
+    saved = repo.get_profile(w["pid"])
+    assert (saved.relay.address, saved.relay.unlock_address, saved.address_base) == (2, 1, 1)
+    assert (saved.points["relay_state"].fc, saved.points["relay_state"].address) == (3, 2)
+    assert wait_for(lambda: w["engine"].workers[w["mid"]].profile.relay.address == 2, 15)
+    [req] = w["engine"].request_command([w["eq"]], "on")
+    assert req.done.wait(10) and req.ok, req.message
+    assert wait_for(lambda: sim.slaves[1].relay_on)
+
+
+def test_profile_editor_numbering_and_three_phase_fields(app, world):
+    from predicteye.ui.pages.registry import ProfileEditor
+
+    w = world
+    ctx = w["ctx"]
+    assert pump(app, lambda: ctx.topo.profile(w["pid"]) is not None, 10)
+    ed = ProfileEditor(ctx)
+    ed.refresh()
+    assert {"current_2", "current_3"} <= set(ed.rows)
+    ed.addr_base.setCurrentIndex(ed.addr_base.findData(1))
+    p = ed._collect()
+    assert p.address_base == 1
+    assert any("não existe o endereço 0" in e for e in p.validate())    # a tensão segue no 0
+    for key, addr in (("current", 11), ("current_2", 12), ("current_3", 13)):
+        ed.rows[key]["enabled"].setChecked(True)
+        ed.rows[key]["address"].setValue(addr)
+    ed.derive.setChecked(True)
+    ed.d_three.setChecked(True)
+    p = ed._collect()
+    assert p.current_keys() == ["current", "current_2", "current_3"] and p.three_phase and p.power_from_current
+    ed._load(p)
+    assert ed.d_three.isChecked() and ed.addr_base.currentData() == 1
+    assert ed.rows["current_3"]["address"].value() == 13

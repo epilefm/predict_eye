@@ -113,9 +113,9 @@ class ModbusServer:
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
     def _serve(self, conn: socket.socket) -> None:
-        conn.settimeout(0.5)
         buf = bytearray()
         try:
+            conn.settimeout(0.5)   # dentro do try: stop() pode fechar a conexão antes desta linha
             while not self._stop.is_set():
                 try:
                     data = conn.recv(4096)

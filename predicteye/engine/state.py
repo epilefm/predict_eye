@@ -134,6 +134,8 @@ class StateStore:
             for key in ("voltage_v", "current_a", "power_w", "energy_kwh", "temp_c", "pf"):
                 if key in sample:
                     st[key] = sample[key]
+            parts = sample.get("current_parts")
+            st["current_parts"] = list(parts) if parts else None   # medições por fase (só para a tela)
             relay = sample.get("relay_on")
             st["relay_on"] = relay
             st["unreadable"] = list(sample.get("_unreadable", []))
@@ -169,7 +171,7 @@ class StateStore:
             master_id = self._eq_meta[eq_id].master_id if eq_id in self._eq_meta else None
             if state == "offline":
                 st["state"] = "offline"
-                for k in ("power_w", "current_a"):
+                for k in ("power_w", "current_a", "current_parts"):
                     st[k] = None
                 if prev != "offline" and not info.get("via_master"):
                     self._on_event("warning", "offline", f"{label} parou de responder: {st['error']}", eq_id, master_id)
@@ -256,7 +258,8 @@ class StateStore:
 def _blank_equipment() -> dict:
     return {"state": "unknown", "relay_on": None, "voltage_v": None, "current_a": None, "power_w": None,
             "energy_kwh": None, "temp_c": None, "pf": None, "alarms": [], "error": "", "ts": None,
-            "last_ok_at": None, "consuming": None, "relay_mismatch": False, "unreadable": []}
+            "last_ok_at": None, "consuming": None, "relay_mismatch": False, "unreadable": [],
+            "current_parts": None}
 
 
 def _blank_master() -> dict:
